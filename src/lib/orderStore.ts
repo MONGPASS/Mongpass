@@ -230,6 +230,7 @@ export type OrderErrorCode =
   | "unauthenticated"
   | "shop_not_found"
   | "shop_not_approved"
+  | "package_unavailable"
   | "shop_closed"
   | "invalid"
   | "network"
@@ -240,6 +241,7 @@ const ORDER_ERROR_MESSAGE: Record<OrderErrorCode, string> = {
   shop_not_found: "Дэлгүүр олдсонгүй. Хуудсаа дахин ачаална уу.",
   shop_not_approved:
     "Энэ дэлгүүр баталгаажаагүй тул одоогоор захиалга авах боломжгүй байна.",
+  package_unavailable: "Энэ аяллын багцад захиалга авах боломжгүй байна.",
   shop_closed:
     "Дэлгүүр одоогоор хаалттай байна. Нээх үед нь дахин оролдоно уу.",
   invalid: "Захиалгын мэдээлэл дутуу байна. Шалгаад дахин илгээнэ үү.",
@@ -308,9 +310,7 @@ export interface OrdersPage {
  * category}; an empty options object falls back to admin-only
  * "all orders".
  */
-export async function loadOrdersPage(
-  opts: LoadOrdersOptions = {},
-): Promise<OrdersPage> {
+export async function fetchOrdersPage(opts: LoadOrdersOptions): Promise<OrdersPage | null> {
   const params = new URLSearchParams();
   if (opts.mine) params.set("mine", "true");
   if (opts.shopId) params.set("shopId", opts.shopId);
@@ -322,7 +322,11 @@ export async function loadOrdersPage(
   const data = await getJson<OrdersResponse & { nextCursor?: string | null }>(
     `/api/orders${qs ? `?${qs}` : ""}`,
   );
-  return { orders: data?.orders ?? [], nextCursor: data?.nextCursor ?? null };
+  return data && { orders: data.orders, nextCursor: data.nextCursor ?? null };
+}
+
+export async function loadOrdersPage(opts: LoadOrdersOptions = {}): Promise<OrdersPage> {
+  return (await fetchOrdersPage(opts)) ?? { orders: [], nextCursor: null };
 }
 
 /** Legacy list form — first page only (up to the server's 200 cap). */

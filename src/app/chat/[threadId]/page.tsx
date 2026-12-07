@@ -28,16 +28,21 @@ function fmtDate(iso: string): string {
 }
 
 export default function ChatThreadPage({ params }: { params: { threadId: string } }) {
-  const threadId = decodeURIComponent(params.threadId);
+  const id = decodeURIComponent(params.threadId);
+  return <Conversation key={id} threadId={id} />;
+}
+
+function Conversation({ threadId }: { threadId: string }) {
   const [thread, setThread] = useState<ChatThread | null | undefined>(undefined);
   const [user, setUser] = useState<User | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  // Determine which side this user is — customer or shop owner.
-  // For demo we infer from thread.userId vs current user. If they match,
-  // user is the customer side. If user owns the shop, they're the shop side.
+  // A shop owner can also be a customer in another conversation.
   const [side, setSide] = useState<"user" | "shop" | null>(null);
 
   // The shop record is fetched once on mount and stashed in state so
@@ -54,12 +59,8 @@ export default function ChatThreadPage({ params }: { params: { threadId: string 
       if (!active) return;
       setThread(t);
       if (!t || !u) return;
-      const [msgs, s] = await Promise.all([
-        loadMessagesForThread(threadId),
-        findShopById(t.shopId),
-      ]);
+      const s = await findShopById(t.shopId);
       if (!active) return;
-      setMessages(msgs);
       setShop(s);
       if (t.userId === u.id) {
         setSide("user");
@@ -76,15 +77,27 @@ export default function ChatThreadPage({ params }: { params: { threadId: string 
   // any new message (or sending one — see send()) snaps it back to 5s.
   // Combined with the tab-hidden pause, an idle open chat costs a few
   // reads a minute instead of a write+read every 2 seconds.
-  const lastMessageIdRef = useRef<string | null>(null);
+  const lastMessageId = useRef<string>();
   const bumpPolling = useAdaptivePolling(
     async () => {
-      const msgs = await loadMessagesForThread(threadId);
-      setMessages(msgs);
-      const lastId = msgs.length > 0 ? msgs[msgs.length - 1].id : null;
-      const changed = lastId !== lastMessageIdRef.current;
-      lastMessageIdRef.current = lastId;
-      return changed;
+      let changed = false;
+      try {
+        let more;
+        do {
+          const page = await loadMessagesForThread(threadId, lastMessageId.current);
+          if (page.messages.length) {
+            lastMessageId.current = page.messages[page.messages.length - 1].id;
+            setMessages(previous => [...previous, ...page.messages]);
+            changed = true;
+          }
+          more = page.hasMore;
+        } while (more);
+        setLoadError(false);
+        return changed;
+      } catch {
+        setLoadError(true);
+        return false;
+      }
     },
     5000,
     30000,
@@ -100,13 +113,19 @@ export default function ChatThreadPage({ params }: { params: { threadId: string 
   }, [messages.length]);
 
   async function send() {
-    if (!draft.trim() || !side) return;
-    const text = draft.trim();
-    setDraft("");
-    await sendMessage({ threadId, from: side, text });
-    // Refetch through the poller: shows our own message immediately
-    // and resets the backoff to 5s, since a reply is likely imminent.
-    bumpPolling();
+    if (!draft.trim() || !side || sending) return;
+    setSending(true);
+    setSendError(false);
+    try {
+      const sent = await sendMessage({ threadId, from: side, text: draft.trim() });
+      if (!sent) throw new Error("Message not sent");
+      setDraft("");
+      bumpPolling();
+    } catch {
+      setSendError(true);
+    } finally {
+      setSending(false);
+    }
   }
 
   if (thread === undefined) {
@@ -147,7 +166,7 @@ export default function ChatThreadPage({ params }: { params: { threadId: string 
       <header className="bg-white border-b border-gray-200 shrink-0">
         <div className="flex items-center h-14 px-4 gap-3">
           <Link
-            href={side === "shop" ? "/biz" : "/chat"}
+            href={side === "shop" ? "/biz?tab=chat" : "/chat"}
             className="p-2 -ml-2 hover:bg-gray-100 rounded-full"
           >
             <ArrowLeft className="w-5 h-5" />
@@ -173,6 +192,7 @@ export default function ChatThreadPage({ params }: { params: { threadId: string 
 
       {/* Messages — scrollable */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
+        {loadError && <p role="alert" className="text-center text-sm text-red-700">Мессеж уншиж чадсангүй. <button className="underline" onClick={bumpPolling}>Дахин оролдох</button></p>}
         {messages.length === 0 ? (
           <div className="py-16 text-center text-sm text-gray-400">
             Чат эхлүүлэх... мессеж бичээрэй
@@ -212,20 +232,23 @@ export default function ChatThreadPage({ params }: { params: { threadId: string 
 
       {/* Composer */}
       <div className="bg-white border-t border-gray-200 px-4 py-3 shrink-0">
+        {sendError && <p role="alert" className="pb-2 text-sm text-red-700">Мессеж илгээгдсэнгүй. Дахин илгээнэ үү.</p>}
         <div className="flex items-center gap-2">
           <input
             type="text"
             value={draft}
+            maxLength={2000}
+            readOnly={sending}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") send();
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) send();
             }}
             placeholder="Мессеж бичих..."
             className="flex-1 bg-gray-100 rounded-full px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/20"
           />
           <button
             onClick={send}
-            disabled={!draft.trim()}
+            disabled={!draft.trim() || !side || sending}
             className="w-10 h-10 bg-gray-900 rounded-full flex items-center justify-center disabled:opacity-40 shrink-0"
             aria-label="Илгээх"
           >

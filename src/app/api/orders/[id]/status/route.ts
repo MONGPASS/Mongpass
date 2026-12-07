@@ -69,14 +69,16 @@ export async function POST(
     }
   }
 
-  await db
+  const write = await db
     .prepare(
       `UPDATE orders
           SET status = ?, status_updated_at = datetime('now')
-        WHERE id = ?`,
+        WHERE id = ? AND status = ?`,
     )
-    .bind(next, params.id)
+    .bind(next, params.id, row.status)
     .run();
+
+  if (!write.meta.changes) return Response.json({ error: "Order status changed" }, { status: 409 });
 
   const updated = await db
     .prepare(

@@ -1,15 +1,24 @@
 'use client';
 
-import { Check, X, Store, Phone, MapPin, Clock, Calendar, Sparkles, Trash2 } from "lucide-react";
+import { Check, X, Phone, MapPin, Clock, Calendar, Sparkles, Trash2 } from "lucide-react";
 import { parseTimestamp } from "@/lib/datetime";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Shop, ShopStatus, SHOP_STATUS_LABEL, approveShop, deleteShop, loadShopsByStatus, rejectShop, toggleFeatured } from "@/lib/shopStore";
+import { Suspense, useEffect, useState } from "react";
+import { Shop, ShopStatus, SHOP_STATUS_LABEL, approveShop, deleteShop, rejectShop, toggleFeatured } from "@/lib/shopStore";
 import { User, findUserById } from "@/lib/userStore";
 import { CATEGORY_REGISTRY } from "@/lib/categories";
 import { r2Url } from "@/lib/images/upload";
 
-type Tab = "pending" | "approved" | "rejected";
+import { useSearchParams } from "next/navigation";
+import { loadAdminOverview, type AdminOverview } from "@/lib/adminOverview";
+
+const labels = { ...SHOP_STATUS_LABEL, featured: "Онцлох" };
+type Tab = keyof typeof labels;
+const pageSize = 18;
+
+function listHref(tab: Tab, page = 1) {
+  return `/admin/shops?status=${tab}${page > 1 ? `&page=${page}` : ""}`;
+}
 
 const STATUS_BG: Record<ShopStatus, string> = {
   pending: "bg-yellow-100 text-yellow-700",
@@ -24,136 +33,96 @@ function fmtFull(iso: string | undefined): string {
 }
 
 export default function AdminShopsPage() {
+  return <Suspense fallback={<p>Уншиж байна…</p>}><ShopFilters /></Suspense>;
+}
+
+function ShopFilters() {
+  const params = useSearchParams();
+  const status = params.get("status");
+  const tab: Tab = status === "approved" || status === "featured" || status === "rejected" ? status : "pending";
+  const pageParam = Number(params.get("page"));
+  const page = Number.isSafeInteger(pageParam) && pageParam > 0 ? pageParam : 1;
+  return <ShopQueue key={`${tab}-${page}`} tab={tab} page={page} />;
+}
+
+function ShopQueue({ tab, page }: { tab: Tab; page: number }) {
   const [shops, setShops] = useState<Shop[]>([]);
-  const [tab, setTab] = useState<Tab>("pending");
+  const [counts, setCounts] = useState<AdminOverview | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
-  // Load all three buckets up-front so the tabs switch instantly + the
-  // counts shown in the tab labels stay accurate after any approve/reject.
-  async function refresh() {
-    const [pending, approved, rejected] = await Promise.all([
-      loadShopsByStatus("pending"),
-      loadShopsByStatus("approved"),
-      loadShopsByStatus("rejected"),
-    ]);
-    setShops([...pending, ...approved, ...rejected]);
-  }
-
   useEffect(() => {
-    refresh();
-  }, []);
-
-  async function handleApprove(id: string) {
-    await approveShop(id);
-    await refresh();
-  }
-
-  async function handleToggleFeatured(id: string) {
-    await toggleFeatured(id);
-    await refresh();
-  }
-
-  async function handleDelete(shop: Shop) {
-    // Two-step confirm — once for "are you sure", once with the shop
-    // name typed back so a misclick on the wrong card can't wipe a
-    // legitimate listing.
-    if (!confirm(`"${shop.name}" дэлгүүрийг бүрмөсөн устгах уу?\n\nБүх захиалга, чат, зураг устах болно. Энэ үйлдэл буцаагдахгүй.`)) {
-      return;
+    let active = true;
+    const params = new URLSearchParams({
+      status: tab === "featured" ? "approved" : tab,
+      limit: String(pageSize),
+      offset: String((page - 1) * pageSize),
+    });
+    if (tab === "featured") params.set("featured", "true");
+    setLoading(true);
+    setError("");
+    async function refresh() {
+      const [res, overview] = await Promise.all([fetch(`/api/shops?${params}`, { cache: "no-store" }), loadAdminOverview()]);
+      if (!res.ok) throw new Error("Queue unavailable");
+      const data = await res.json() as { shops: Shop[] };
+      if (active) { setShops(data.shops); setCounts(overview); }
     }
-    const ok = await deleteShop(shop.id);
-    if (ok) {
-      await refresh();
-    } else {
-      alert("Устгаж чадсангүй. Дахин оролдоно уу.");
+    refresh().catch(() => { if (active) setError("Жагсаалт уншиж чадсангүй."); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [tab, page, revision]);
+
+  async function change(action: () => Promise<unknown>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (!await action()) throw new Error("Update failed");
+      setRejectingId(null);
+      setRevision(value => value + 1);
+    } catch {
+      setError("Өөрчлөлтийг хадгалж чадсангүй. Дахин оролдоно уу.");
+    } finally {
+      setBusy(false);
     }
   }
 
-  function startReject(id: string) {
-    setRejectingId(id);
-    setRejectReason("");
+  function remove(shop: Shop) {
+    if (confirm(`"${shop.name}" дэлгүүрийг бүрмөсөн устгах уу?\nБүх захиалга, чат, зураг устах болно.`)) {
+      void change(() => deleteShop(shop.id));
+    }
   }
-
-  async function confirmReject() {
-    if (!rejectingId || !rejectReason.trim()) return;
-    await rejectShop(rejectingId, rejectReason.trim());
-    setRejectingId(null);
-    setRejectReason("");
-    await refresh();
-  }
-
-  const filtered = shops.filter((s) => s.status === tab);
-  const counts = {
-    pending: shops.filter((s) => s.status === "pending").length,
-    approved: shops.filter((s) => s.status === "approved").length,
-    rejected: shops.filter((s) => s.status === "rejected").length,
-  };
 
   return (
     <>
-      {/* Status sub-tabs — pill-style on desktop, full-width on mobile.
-          The pill style looks more at home in a wide content area than
-          a stretched-tab row would. */}
-      <div className="bg-white rounded-xl lg:rounded-2xl border border-gray-200 mb-4 lg:mb-6 overflow-hidden">
-        <div className="flex">
-          {(["pending", "approved", "rejected"] as Tab[]).map((k) => (
-            <button
-              key={k}
-              onClick={() => setTab(k)}
-              className={`flex-1 py-3 lg:py-4 text-sm font-bold flex items-center justify-center gap-1.5 transition-colors ${
-                tab === k
-                  ? "text-gray-900 border-b-2 border-gray-900 bg-gray-50"
-                  : "text-gray-400 hover:text-gray-600"
-              }`}
-            >
-              {SHOP_STATUS_LABEL[k]}
-              <span
-                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
-                  tab === k ? "bg-gray-900 text-white" : "bg-gray-100 text-gray-500"
-                }`}
-              >
-                {counts[k]}
-              </span>
-            </button>
-          ))}
-        </div>
+      <nav aria-label="Дэлгүүрийн төлөв" className="mb-4 flex flex-wrap gap-2">
+        {(Object.keys(labels) as Tab[]).map(k => (
+          <Link key={k} href={listHref(k)} aria-current={tab === k ? "page" : undefined}
+            className={`rounded-full border px-3 py-2 text-sm font-semibold ${tab === k ? "border-stone-800 bg-stone-800 text-white" : "border-stone-200 bg-white"}`}>
+            {labels[k]} {counts && <span className="ml-1 tabular-nums">{counts[k]}</span>}
+          </Link>
+        ))}
+      </nav>
+      {error && <p role="alert" className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error} <button className="underline" onClick={() => setRevision(value => value + 1)}>Дахин ачаалах</button></p>}
+      {loading ? <p role="status">Уншиж байна…</p> : shops.length ? (
+        <fieldset disabled={busy} className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
+          {shops.map(shop => <ShopReviewCard key={shop.id} shop={shop}
+            onApprove={() => change(() => approveShop(shop.id))}
+            onStartReject={() => { setRejectReason(""); setRejectingId(shop.id); }}
+            onToggleFeatured={() => change(() => toggleFeatured(shop.id))}
+            onDelete={() => remove(shop)} />)}
+        </fieldset>
+      ) : !error && <p className="rounded-2xl border bg-white p-8 text-center text-sm text-stone-500">{labels[tab]} төлөвт дэлгүүр байхгүй</p>}
+      <div className="mt-4 flex justify-between text-sm font-semibold">
+        {page > 1 && <Link href={listHref(tab, page - 1)}>← Өмнөх</Link>}
+        {counts && page * pageSize < counts[tab] && <Link href={listHref(tab, page + 1)} className="ml-auto">Дараах →</Link>}
       </div>
-
-      {/* Card grid — 1 col on phone (existing UX), 2 col on lg, 3 col on
-          xl so an admin can scan many pending shops without scrolling
-          forever. */}
-      {filtered.length === 0 ? (
-        <div className="bg-white rounded-2xl shadow-sm py-12 lg:py-16 text-center border border-gray-100">
-          <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-3 text-gray-400">
-            <Store className="w-5 h-5" />
-          </div>
-          <p className="text-sm text-gray-500">
-            {SHOP_STATUS_LABEL[tab]} төлөвт дэлгүүр байхгүй
-          </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3 lg:gap-4">
-          {filtered.map((shop) => (
-            <ShopReviewCard
-              key={shop.id}
-              shop={shop}
-              onApprove={() => handleApprove(shop.id)}
-              onStartReject={() => startReject(shop.id)}
-              onToggleFeatured={() => handleToggleFeatured(shop.id)}
-              onDelete={() => handleDelete(shop)}
-            />
-          ))}
-        </div>
-      )}
-
-      {rejectingId && (
-        <RejectModal
-          reason={rejectReason}
-          onChange={setRejectReason}
-          onCancel={() => { setRejectingId(null); setRejectReason(""); }}
-          onConfirm={confirmReject}
-        />
-      )}
+      {rejectingId && <RejectModal reason={rejectReason} busy={busy} onChange={setRejectReason} onCancel={() => setRejectingId(null)}
+        onConfirm={() => change(() => rejectShop(rejectingId, rejectReason.trim()))} />}
     </>
   );
 }
@@ -323,11 +292,13 @@ function ShopReviewCard({
 }
 
 function RejectModal({
+  busy,
   reason,
   onChange,
   onCancel,
   onConfirm,
 }: {
+  busy: boolean;
   reason: string;
   onChange: (v: string) => void;
   onCancel: () => void;
@@ -357,7 +328,7 @@ function RejectModal({
           </button>
           <button
             onClick={onConfirm}
-            disabled={!reason.trim()}
+            disabled={busy || !reason.trim()}
             className="flex-1 bg-red-500 text-white font-semibold py-2.5 rounded-lg text-sm disabled:opacity-40"
           >
             Татгалзах

@@ -17,6 +17,10 @@ const MAX_REASON = 500;
 
 interface ReportRow {
   id: string;
+  preview: string | null;
+  parent_post: string | null;
+  shop_category: string | null;
+  shop_id: string | null;
   reporter_id: string;
   reporter_name: string | null;
   target_type: "post" | "comment" | "review" | "shop";
@@ -71,9 +75,15 @@ export async function GET(request: Request): Promise<Response> {
   const result = await db
     .prepare(
       `SELECT r.id, r.reporter_id, u.name AS reporter_name, r.target_type,
-              r.target_id, r.reason, r.status, r.created_at
+              r.target_id, r.reason, r.status, r.created_at,
+              COALESCE(p.title, c.content, v.comment, s.name) AS preview,
+              c.post_id AS parent_post, s.category AS shop_category, s.id AS shop_id
          FROM reports r
          LEFT JOIN users u ON u.id = r.reporter_id
+         LEFT JOIN community_posts p ON r.target_type = 'post' AND p.id = r.target_id
+         LEFT JOIN community_comments c ON r.target_type = 'comment' AND c.id = r.target_id
+         LEFT JOIN reviews v ON r.target_type = 'review' AND v.id = r.target_id
+         LEFT JOIN shops s ON s.id = CASE r.target_type WHEN 'shop' THEN r.target_id WHEN 'review' THEN v.shop_id END
         WHERE r.status = ?
         ORDER BY r.created_at DESC
         LIMIT 100`,
@@ -81,40 +91,6 @@ export async function GET(request: Request): Promise<Response> {
     .bind(status)
     .all<ReportRow>();
   const rows = result.results ?? [];
-
-  // Enrich with a preview per target type. One query per type present
-  // in the page (max 4), not one per row.
-  const byType = new Map<string, string[]>();
-  for (const r of rows) {
-    const list = byType.get(r.target_type) ?? [];
-    list.push(r.target_id);
-    byType.set(r.target_type, list);
-  }
-  const previews = new Map<string, string>();
-  const key = (t: string, id: string) => `${t}:${id}`;
-
-  async function collect(
-    type: string,
-    sql: string,
-  ): Promise<void> {
-    const ids = byType.get(type);
-    if (!ids || ids.length === 0) return;
-    const placeholders = ids.map(() => "?").join(",");
-    const res = await db
-      .prepare(sql.replace("__IDS__", placeholders))
-      .bind(...ids)
-      .all<{ id: string; preview: string }>();
-    for (const row of res.results ?? []) {
-      previews.set(key(type, row.id), row.preview);
-    }
-  }
-
-  await Promise.all([
-    collect("post", "SELECT id, title AS preview FROM community_posts WHERE id IN (__IDS__)"),
-    collect("comment", "SELECT id, content AS preview FROM community_comments WHERE id IN (__IDS__)"),
-    collect("review", "SELECT id, comment AS preview FROM reviews WHERE id IN (__IDS__)"),
-    collect("shop", "SELECT id, name AS preview FROM shops WHERE id IN (__IDS__)"),
-  ]);
 
   return Response.json({
     reports: rows.map((r) => ({
@@ -127,7 +103,11 @@ export async function GET(request: Request): Promise<Response> {
       // the moderator can still see the pattern / ban the reporter's
       // target if needed, then resolve it.
       targetPreview:
-        previews.get(key(r.target_type, r.target_id)) ?? "(устгагдсан)",
+        r.preview ?? "(устгагдсан)",
+      targetExists: r.preview !== null,
+      postId: r.parent_post,
+      shopId: r.shop_id,
+      category: r.shop_category,
       reason: r.reason,
       status: r.status,
       createdAt: r.created_at,

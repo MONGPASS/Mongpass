@@ -155,6 +155,12 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
+  const menuCategory = (category: string) => category === "food" ? "restaurant" : category;
+  if (shop.category === "car" || shop.category === "other" ||
+      menuCategory(body.shopCategory) !== menuCategory(shop.category)) {
+    return Response.json({ error: "Unsupported order category", code: "invalid" }, { status: 400 });
+  }
+
   const id = `order-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const orderForJson = {
     ...body,
@@ -167,14 +173,24 @@ export async function POST(request: Request): Promise<Response> {
   // orderToPayloadJson strips the columns we persist separately
   const payloadJson = orderToPayloadJson(orderForJson as never);
 
-  await db
+  // Recheck package availability in the order write: it can sell out while
+  // the customer has the booking form open.
+  const availablePackage = shop.category === "travel"
+    ? "WHERE EXISTS (SELECT 1 FROM travel_packages WHERE shop_id = ? AND id = ? AND status = 'available')"
+    : "";
+  const packageArgs = shop.category === "travel" ? [shop.id, String(body.packageId ?? "")] : [];
+  const inserted = await db
     .prepare(
       `INSERT INTO orders (
          id, shop_id, customer_user_id, category, status, payload_json
-       ) VALUES (?, ?, ?, ?, 'pending', ?)`,
+       ) SELECT ?, ?, ?, ?, 'pending', ? ${availablePackage}`,
     )
-    .bind(id, shop.id, user.id, shop.category, payloadJson)
+    .bind(id, shop.id, user.id, shop.category, payloadJson, ...packageArgs)
     .run();
+
+  if (!inserted.meta.changes) {
+    return Response.json({ error: "Package unavailable", code: "package_unavailable" }, { status: 409 });
+  }
 
   const row = await db
     .prepare(

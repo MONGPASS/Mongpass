@@ -100,6 +100,8 @@ export function useAdaptivePolling(
 
     let active = true;
     let delay = baseMs;
+    let running = false;
+    let refreshRequested = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const clear = () => {
@@ -112,6 +114,11 @@ export function useAdaptivePolling(
     const run = async () => {
       clear();
       if (!active) return;
+      if (running) {
+        refreshRequested = true;
+        return;
+      }
+      running = true;
       let sawActivity = false;
       try {
         sawActivity = await savedCallback.current();
@@ -119,7 +126,13 @@ export function useAdaptivePolling(
         // Poll failures are transient (network blips); keep the loop
         // alive and let the next tick retry.
       }
+      running = false;
       if (!active) return;
+      if (refreshRequested && document.visibilityState === "visible") {
+        refreshRequested = false;
+        void run();
+        return;
+      }
       delay = sawActivity ? baseMs : Math.min(delay * 2, maxMs);
       if (document.visibilityState === "visible") {
         timer = setTimeout(run, delay);

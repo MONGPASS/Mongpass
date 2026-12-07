@@ -29,3 +29,40 @@ body {
   position: relative;
   overflow-x: hidden;
 }
+
+@layer components {
+  .management-nav-link {
+    @apply flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-xl px-3 py-2.5 text-sm font-semibold text-stone-600 hover:bg-stone-100;
+  }
+  .management-nav-link[aria-current="page"] {
+    @apply bg-orange-50 text-orange-800;
+  }
+  .management-shell :focus-visible {
+    @apply outline-2 outline-offset-2 outline-orange-700;
+    outline-style: solid;
+  }
+}
+
+.management-progress {
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: #f1ece6;
+}
+.management-progress::-webkit-progress-bar { background: #f1ece6; }
+.management-progress::-webkit-progress-value { background: #c64b1b; }
+.management-progress::-moz-progress-bar { background: #c64b1b; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .registration-ticker {
+    display: flex;
+    width: max-content;
+    white-space: nowrap;
+    animation: registration-scroll 18s linear infinite;
+  }
+}
+
+@keyframes registration-scroll {
+  to { transform: translateX(-50%); }
+}

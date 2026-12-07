@@ -2,10 +2,11 @@
 
 import {
   Beef, Briefcase, CarFront, ImageIcon, LogIn, LogOut, MessageCircle, Newspaper,
-  Pizza, Scissors, Search, Settings, ShieldCheck, ShoppingBag, Stethoscope,
+  Pizza, Scissors, Search, ShieldCheck, ShoppingBag, Stethoscope,
   Store, Truck, User as UserIcon, Users, X,
 } from "lucide-react";
 import Link from "next/link";
+import { InstallMenuButton } from "./AppInstall";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { User, getCurrentUser, isAdmin, logout } from "@/lib/userStore";
@@ -127,6 +128,7 @@ export default function TopMenuDrawer({
             <NavItem icon={Newspaper}  label="Мэдээ мэдээлэл" href="/news" onClick={onClose} />
             <NavItem icon={Users}      label="Чөлөөт булан"   href="/community" onClick={onClose} />
             <NavItem icon={MessageCircle} label="Чат"         href="/chat" onClick={onClose} />
+            <InstallMenuButton onClose={onClose} />
             <NavItem icon={Search}     label="Хайх"           href="/search" onClick={onClose} />
           </Group>
 
@@ -141,12 +143,15 @@ export default function TopMenuDrawer({
             <NavItem icon={ImageIcon}   label="Бусад"          href="/category/other" onClick={onClose} />
           </Group>
 
+          <Group title="Бизнес эрхлэгчдэд">
+            <NavItem icon={Store} label="Бизнесээ бүртгүүлэх, нэвтрэх" href="/biz" onClick={onClose} />
+          </Group>
+
           <Group title="Минийх">
             {user && (
               <>
                 <NavItem icon={UserIcon}    label="Профайл"             href="/profile" onClick={onClose} />
                 <NavItem icon={ShoppingBag} label="Миний захиалгууд"    href="/profile/orders" onClick={onClose} />
-                <NavItem icon={Settings}    label="Бизнес гарц"         href="/biz" onClick={onClose} />
               </>
             )}
             {isAdmin(user) && (

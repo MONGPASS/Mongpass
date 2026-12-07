@@ -41,7 +41,7 @@ export async function GET(): Promise<Response> {
            SELECT 1
              FROM chat_threads t
              JOIN shops s ON s.id = t.shop_id
-            WHERE s.owner_id = ?1
+            WHERE s.owner_id = ?1 AND t.user_id <> ?1
               AND (t.shop_last_read_at IS NULL OR t.last_message_at > t.shop_last_read_at)
               AND t.last_message_preview IS NOT NULL
          )`,

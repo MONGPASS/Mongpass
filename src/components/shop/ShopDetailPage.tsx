@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ShopCategory, ShopData } from "./types";
-import { TopNavBar, ShopHeader, ImageGallery, TabMenu, BottomCTA } from "./SharedComponents";
+import { TopNavBar, ShopHeader, TabMenu, BottomCTA } from "./SharedComponents";
+import { ImageGallery } from "./ImageGallery";
 import { HomeTab, InfoTab, ReviewTab, PhotoTab } from "./tabs/CommonTabs";
 
 import { MeatServiceTab } from "./tabs/MeatServiceTab";
@@ -19,7 +20,18 @@ interface ShopDetailPageProps {
 }
 
 export default function ShopDetailPage({ category, shopData }: ShopDetailPageProps) {
-  const [activeTab, setActiveTab] = useState("home");
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const tab = params.get("tab");
+  const activeTab = tab === "info" || tab === "review" || tab === "photo" || (tab === "service" && category !== "other") ? tab : "home";
+  function setActiveTab(next: string) {
+    const search = new URLSearchParams(params);
+    search.delete("reviewId");
+    if (next === "home") search.delete("tab");
+    else search.set("tab", next);
+    router.replace(search.size ? `${pathname}?${search}` : pathname, { scroll: false });
+  }
 
   // `serviceTabName === null` hides the service tab entirely — used by
   // categories that have no catalog to show (currently "other"), which
@@ -74,7 +86,7 @@ export default function ShopDetailPage({ category, shopData }: ShopDetailPagePro
         {activeTab === "home" && <HomeTab shop={shopData} />}
         {activeTab === "info" && <InfoTab shop={shopData} />}
         {activeTab === "service" && serviceTabName !== null && <ServiceTabComponent />}
-        {activeTab === "review" && <ReviewTab shop={shopData} />}
+        {activeTab === "review" && <ReviewTab shop={shopData} reviewId={params.get("reviewId")} />}
         {activeTab === "photo" && <PhotoTab shop={shopData} />}
       </div>
 

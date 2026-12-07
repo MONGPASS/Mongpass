@@ -70,11 +70,11 @@ export default function TravelBookingPage({
   if (pkg === undefined) {
     return <main className="w-full min-h-screen bg-gray-50" />;
   }
-  if (pkg === null) {
+  if (pkg === null || pkg.status === "sold_out") {
     return (
       <main className="w-full min-h-screen bg-gray-50 flex items-center justify-center px-6">
         <div className="bg-white rounded-3xl shadow-sm p-8 text-center max-w-md w-full">
-          <p className="text-sm text-gray-500 mb-4">Багц олдсонгүй.</p>
+          <p className="text-sm text-gray-500 mb-4">{pkg ? "Энэ аяллын багц дууссан байна." : "Багц олдсонгүй."}</p>
           <Link
             href={`/category/travel/${encodeURIComponent(params.shopId)}`}
             className="inline-block bg-gray-900 text-white font-semibold px-5 py-2.5 rounded-xl text-sm"

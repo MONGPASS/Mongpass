@@ -2,7 +2,7 @@
 
 import { Check, ExternalLink, Flag, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { parseTimestamp } from "@/lib/datetime";
 import { Report, loadReports, setReportStatus } from "@/lib/reportStore";
 
@@ -21,24 +21,22 @@ const TYPE_LABEL: Record<Report["targetType"], string> = {
 
 /** Where "open the reported thing" leads, when we can build a link. */
 function targetHref(r: Report): string | null {
-  switch (r.targetType) {
-    case "post":
-      return `/community/${r.targetId}`;
-    case "shop":
-      return `/category/other/${r.targetId}`; // slug is normalised by the page
-    default:
-      return null; // comments/reviews have no standalone page
-  }
+  if (!r.targetExists) return null;
+  const id = encodeURIComponent(r.targetId);
+  if (r.targetType === "post") return `/community/${id}`;
+  if (r.targetType === "comment" && r.postId) return `/community/${encodeURIComponent(r.postId)}#comment-${id}`;
+  if (!r.shopId || !r.category) return null;
+  const shop = `/category/${encodeURIComponent(r.category)}/${encodeURIComponent(r.shopId)}`;
+  return r.targetType === "review" ? `${shop}?tab=review&reviewId=${id}` : shop;
 }
 
-/**
- * DELETE endpoint per target type; comments need their post id, which
- * reports do not store — moderators handle those via the post page.
- */
 function deleteEndpoint(r: Report): string | null {
+  if (!r.targetExists) return null;
   switch (r.targetType) {
     case "post":
       return `/api/community/posts/${encodeURIComponent(r.targetId)}`;
+    case "comment":
+      return r.postId ? `/api/community/posts/${encodeURIComponent(r.postId)}/comments/${encodeURIComponent(r.targetId)}` : null;
     case "review":
       return `/api/reviews/${encodeURIComponent(r.targetId)}`;
     case "shop":
@@ -54,22 +52,25 @@ export default function AdminReportsPage() {
   const [loaded, setLoaded] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const refresh = useCallback(async (which: "open" | "resolved") => {
-    setLoaded(false);
-    setReports(await loadReports(which));
-    setLoaded(true);
-  }, []);
-
+  const [revision, setRevision] = useState(0);
+  const [error, setError] = useState("");
   useEffect(() => {
-    refresh(tab);
-  }, [tab, refresh]);
+    let active = true;
+    setLoaded(false);
+    setError("");
+    loadReports(tab).then(data => { if (active) { setReports(data); setLoaded(true); } })
+      .catch(() => { if (active) setError("Мэдэгдэл уншиж чадсангүй."); });
+    return () => { active = false; };
+  }, [tab, revision]);
 
   async function resolve(r: Report) {
     if (busyId) return;
     setBusyId(r.id);
     try {
-      await setReportStatus(r.id, "resolved");
-      await refresh(tab);
+      if (!await setReportStatus(r.id, "resolved")) throw new Error("Update failed");
+      setRevision(n => n + 1);
+    } catch {
+      setError("Өөрчлөлт хадгалагдсангүй. Жагсаалтаа шинэчилнэ үү.");
     } finally {
       setBusyId(null);
     }
@@ -90,19 +91,21 @@ export default function AdminReportsPage() {
       });
       // 404 = already gone; either way the report is handled.
       if (res.ok || res.status === 404) {
-        await setReportStatus(r.id, "resolved");
-        await refresh(tab);
+        if (!await setReportStatus(r.id, "resolved")) throw new Error("Update failed");
+        setRevision(n => n + 1);
       } else {
         alert("Устгахад алдаа гарлаа.");
       }
+    } catch {
+      setError("Өөрчлөлт хадгалагдсангүй. Жагсаалтаа шинэчилнэ үү.");
     } finally {
       setBusyId(null);
     }
   }
 
   return (
-    <div className="p-4 lg:p-8 max-w-4xl">
-      <h1 className="text-xl font-bold text-gray-900 mb-1">Мэдэгдлүүд</h1>
+    <div className="max-w-4xl">
+      {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm">{error} <button onClick={() => setRevision(n => n + 1)} className="underline">Дахин ачаалах</button></p>}
       <p className="text-[13px] text-gray-500 mb-5">
         Хэрэглэгчдийн мэдэгдсэн агуулга. Шалгаад устгах эсвэл асуудалгүй
         бол шийдвэрлэсэн гэж тэмдэглэнэ.
@@ -112,6 +115,7 @@ export default function AdminReportsPage() {
         {(["open", "resolved"] as const).map((k) => (
           <button
             key={k}
+            disabled={Boolean(busyId)}
             onClick={() => setTab(k)}
             className={`px-4 py-2 rounded-full border text-[13px] font-semibold ${
               tab === k
@@ -124,7 +128,7 @@ export default function AdminReportsPage() {
         ))}
       </div>
 
-      {!loaded ? (
+      {!loaded && error ? null : !loaded ? (
         <p className="text-sm text-gray-400 py-8 text-center">Уншиж байна...</p>
       ) : reports.length === 0 ? (
         <div className="bg-white rounded-2xl shadow-sm py-12 text-center">

@@ -8,8 +8,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { CarListing, findCarListing } from "@/lib/carListingStore";
 import { Shop, findShopById } from "@/lib/shopStore";
-import { ensureThread, threadIdFor } from "@/lib/chatStore";
-import { getCurrentUser } from "@/lib/userStore";
+import { useShopChat } from "@/lib/useShopChat";
 import { r2Url } from "@/lib/images/upload";
 import { shareUrl } from "@/lib/share";
 
@@ -45,7 +44,7 @@ export default function CarListingDetailPage({
   const [listing, setListing] = useState<CarListing | null | undefined>(undefined);
   const [shop, setShop] = useState<Shop | null>(null);
   const [activeImg, setActiveImg] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const { openChat, busy, error } = useShopChat(shop?.id ?? "");
   const [linkCopied, setLinkCopied] = useState(false);
 
   useEffect(() => {
@@ -62,28 +61,6 @@ export default function CarListingDetailPage({
     return () => { active = false; };
   }, [params.shopId, params.listingId]);
 
-  async function openChat() {
-    if (!shop || busy) return;
-    setBusy(true);
-    try {
-      const user = await getCurrentUser();
-      if (!user) {
-        router.push(
-          `/login?redirect=/category/car/${encodeURIComponent(params.shopId)}/listing/${encodeURIComponent(params.listingId)}`,
-        );
-        return;
-      }
-      await ensureThread({
-        userId: user.id,
-        userName: user.name,
-        shopId: shop.id,
-        shopName: shop.name,
-      });
-      router.push(`/chat/${encodeURIComponent(threadIdFor(user.id, shop.id))}`);
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function handleShare() {
     const outcome = await shareUrl({
@@ -254,6 +231,7 @@ export default function CarListingDetailPage({
 
       {/* Sticky chat CTA — main action on this page. */}
       <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 px-4 py-3 z-40">
+        {error && <p role="alert" className="pb-2 text-center text-sm text-red-700">{error}</p>}
         <div className="max-w-[480px] mx-auto">
           <button
             onClick={openChat}

@@ -47,41 +47,14 @@ export const BANNER_GRADIENTS: Record<BannerGradient, { from: string; to: string
   slate: { from: "from-slate-700", to: "to-slate-900", label: "Хар" },
 };
 
-export const defaultBanners: Banner[] = [
-  {
-    id: "seed-1",
-    badge: "20% Хямдрал",
-    title: "Улаанбаатар руу ачаа тээвэр",
-    desc: "Баталгаат карго үйлчилгээ",
-    gradient: "blue",
-  },
-  {
-    id: "seed-2",
-    badge: "Шинэ",
-    title: "Онлайн эмнэлгийн цаг авалт",
-    desc: "Хүлээгдэлгүй үйлчилгээ",
-    gradient: "purple",
-  },
-  {
-    id: "seed-3",
-    badge: "Онцлох",
-    title: "Хямд нислэгүүд",
-    desc: "Солонгос - Монгол чиглэл",
-    gradient: "orange",
-  },
-];
-
-export async function loadBanners(): Promise<Banner[]> {
+export async function loadBanners(): Promise<Banner[] | null> {
   try {
-    const res = await fetch("/api/banners", { credentials: "same-origin" });
-    if (!res.ok) return defaultBanners;
-    const data = (await res.json()) as { banners?: Banner[] };
-    const list = data.banners ?? [];
-    // Empty table → show seeds. The admin page's first save replaces
-    // the seeds with whatever was authored.
-    return list.length > 0 ? list : defaultBanners;
+    const res = await fetch("/api/banners", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) return null;
+    const { banners } = (await res.json()) as { banners: Banner[] };
+    return banners;
   } catch {
-    return defaultBanners;
+    return null;
   }
 }
 

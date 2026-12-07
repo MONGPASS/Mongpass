@@ -1,10 +1,8 @@
 'use client';
 
 import {
-  ArrowLeft, Camera, Edit2, Map, Plus, Save, Trash2, X,
+  Camera, Edit2, Map, Plus, Save, Trash2, X,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   TravelPackage,
@@ -15,8 +13,7 @@ import {
   loadTravelPackages,
   updateTravelPackage,
 } from "@/lib/travelPackageStore";
-import { findShopByOwner } from "@/lib/shopStore";
-import { getCurrentUser } from "@/lib/userStore";
+import { useBizWorkspace } from "@/components/biz/BizWorkspace";
 import { r2Url, uploadImage } from "@/lib/images/upload";
 
 const TOUR_TYPE_OPTIONS = ["Хөтөлбөртэй аялал", "Чөлөөт аялал", "Хагас хөтөлбөртэй"];
@@ -27,7 +24,7 @@ const TOUR_TYPE_OPTIONS = ["Хөтөлбөртэй аялал", "Чөлөөт а
  * in one file with internal helpers for the repeat patterns.
  */
 export default function TravelAdminPage() {
-  const router = useRouter();
+  const { shop } = useBizWorkspace();
   const [shopId, setShopId] = useState<string | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [packages, setPackages] = useState<TravelPackage[]>([]);
@@ -42,28 +39,12 @@ export default function TravelAdminPage() {
   useEffect(() => {
     let active = true;
     (async () => {
-      const user = await getCurrentUser();
-      if (!active) return;
-      if (!user) {
-        router.replace("/login?redirect=/biz/travel");
-        return;
-      }
-      const shop = await findShopByOwner(user.id);
-      if (!active) return;
-      if (!shop) {
-        router.replace("/biz/register");
-        return;
-      }
-      if (shop.category !== "travel") {
-        router.replace("/biz");
-        return;
-      }
       setShopId(shop.id);
       setPackages(await loadTravelPackages(shop.id));
       if (active) setAuthChecked(true);
     })();
     return () => { active = false; };
-  }, [router]);
+  }, [shop]);
 
   function flash() {
     setSavedFlash(true);
@@ -210,18 +191,10 @@ export default function TravelAdminPage() {
   const showForm = isAdding || editingId !== null;
 
   return (
-    <main className="w-full min-h-screen bg-gray-50 pb-24">
-      <header className="sticky top-0 z-30 bg-white border-b border-gray-200">
-        <div className="flex items-center h-14 px-4 gap-3">
-          <Link href="/biz" className="p-2 -ml-2 hover:bg-gray-100 rounded-full">
-            <ArrowLeft className="w-5 h-5" />
-          </Link>
-          <h1 className="font-bold text-base flex-1">Аяллын багц удирдах</h1>
-          {savedFlash && <span className="text-xs text-green-600 font-semibold">Хадгалагдлаа</span>}
-        </div>
-      </header>
+    <main className="mx-auto w-full max-w-4xl pb-12">
+      {savedFlash && <p role="status" className="mb-3 rounded-lg bg-green-50 px-4 py-2 text-sm font-semibold text-green-800">Хадгалагдлаа</p>}
 
-      <div className="px-4 pt-4">
+      <div className="pt-2">
         {!showForm && (
           <button
             onClick={startAdd}
@@ -422,7 +395,7 @@ export default function TravelAdminPage() {
         )}
       </div>
 
-      <div className="px-4 mt-6">
+      <div className="mt-6">
         {packages.length === 0 && (
           <p className="text-center text-gray-400 text-sm py-12">Багц хоосон байна</p>
         )}

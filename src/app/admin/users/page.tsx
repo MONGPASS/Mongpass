@@ -76,8 +76,7 @@ export default function AdminUsersPage() {
   }
 
   return (
-    <div className="p-4 lg:p-8 max-w-4xl">
-      <h1 className="text-xl font-bold text-gray-900 mb-1">Хэрэглэгчид</h1>
+    <div className="max-w-4xl">
       <p className="text-[13px] text-gray-500 mb-5">
         Нэр эсвэл имэйлээр хайж, зөрчилтэй хэрэглэгчийг хориглоно.
         Хориглогдсон хэрэглэгч тэр даруй гарч, дахин нэвтэрч чадахгүй.

@@ -16,7 +16,7 @@ import {
 } from "@/lib/reviewStore";
 import { getCurrentUser } from "@/lib/userStore";
 import { ReportButton } from "@/components/ui/ReportButton";
-import { r2Url } from "@/lib/images/upload";
+import { ImageGallery } from "../ImageGallery";
 
 export function HomeTab({ shop }: { shop: ShopData }) {
   return (
@@ -77,7 +77,7 @@ export function InfoTab({ shop }: { shop: ShopData }) {
       {shop.notices && shop.notices.length > 0 ? (
         <div className="space-y-3">
           {shop.notices.map(notice => (
-            <Link href={`${pathname}/notice/${notice.id}`} key={notice.id} className="block mt-3 first:mt-0">
+            <Link href={`${pathname}/notice/${encodeURIComponent(notice.id)}`} key={notice.id} className="block mt-3 first:mt-0">
               <div className="bg-white p-4 rounded-xl shadow-[0_2px_8px_rgba(0,0,0,0.04)] border border-gray-100 active:scale-[0.98] transition-transform">
                 <div className="flex justify-between items-start mb-2">
                   <span className="px-2 py-0.5 bg-blue-50 text-primary text-[10px] font-bold rounded">Шинэ</span>
@@ -101,7 +101,7 @@ export function InfoTab({ shop }: { shop: ShopData }) {
   );
 }
 
-export function ReviewTab({ shop }: { shop: ShopData }) {
+export function ReviewTab({ shop, reviewId, manage = false }: { shop: Pick<ShopData, "id" | "ownerId" | "name" | "rating" | "reviews">; reviewId?: string | null; manage?: boolean }) {
   const shopId = String(shop.id);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -116,7 +116,7 @@ export function ReviewTab({ shop }: { shop: ShopData }) {
     let active = true;
     (async () => {
       const [page, u] = await Promise.all([
-        loadReviewsPage(shopId),
+        loadReviewsPage(shopId, null, reviewId),
         getCurrentUser(),
       ]);
       if (!active) return;
@@ -125,7 +125,7 @@ export function ReviewTab({ shop }: { shop: ShopData }) {
       setUser(u);
     })();
     return () => { active = false; };
-  }, [shopId]);
+  }, [shopId, reviewId]);
 
   async function loadMore() {
     if (!nextCursor || loadingMore) return;
@@ -153,7 +153,7 @@ export function ReviewTab({ shop }: { shop: ShopData }) {
   const isOwner = Boolean(user && shop.ownerId && user.id === shop.ownerId);
 
   async function refreshFirstPage() {
-    const page = await loadReviewsPage(shopId);
+    const page = await loadReviewsPage(shopId, null, reviewId);
     setReviews(page.reviews);
     setNextCursor(page.nextCursor);
   }
@@ -172,7 +172,7 @@ export function ReviewTab({ shop }: { shop: ShopData }) {
         alert("Сэтгэгдэл нэмэхэд алдаа гарлаа. Та нэвтэрсэн эсэхээ шалгана уу.");
         return;
       }
-      const page = await loadReviewsPage(shopId);
+      const page = await loadReviewsPage(shopId, null, reviewId);
       setReviews(page.reviews);
       setNextCursor(page.nextCursor);
       setShowForm(false);
@@ -198,7 +198,7 @@ export function ReviewTab({ shop }: { shop: ShopData }) {
             <p className="text-[11px] text-gray-500 mt-0.5">{summary.count} сэтгэгдэл</p>
           </div>
         </div>
-        {!showForm && !alreadyReviewed && (
+        {!manage && !reviewId && !showForm && !alreadyReviewed && (
           <button
             onClick={() => setShowForm(true)}
             className="bg-gray-900 text-white text-[12px] font-semibold px-4 py-2 rounded-lg"
@@ -333,21 +333,7 @@ export function PhotoTab({ shop }: { shop: ShopData }) {
   }
   return (
     <div className="bg-white min-h-[40vh] border-t border-gray-100 px-3 py-3">
-      <div className="grid grid-cols-3 gap-1">
-        {shop.images.map((src, i) => (
-          <div
-            key={i}
-            className="relative aspect-square bg-gray-100 rounded-md overflow-hidden"
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={r2Url(src)}
-              alt={`Дэлгүүрийн зураг ${i + 1}`}
-              className="w-full h-full object-cover"
-            />
-          </div>
-        ))}
-      </div>
+      <ImageGallery images={shop.images} grid />
     </div>
   );
 }

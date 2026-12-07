@@ -81,6 +81,9 @@ export async function GET(request: Request): Promise<Response> {
   const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
   const limit = Math.min(Number(limitParam) || 100, 200);
 
+  const offsetParam = Number(url.searchParams.get("offset"));
+  const offset = Number.isSafeInteger(offsetParam) && offsetParam > 0 ? offsetParam : 0;
+
   const result = await db
     .prepare(
       `SELECT id, owner_id, category, name, description, contact_phone,
@@ -89,10 +92,10 @@ export async function GET(request: Request): Promise<Response> {
               bank_account, delivery_fee, specialty, created_at
          FROM shops
          ${where}
-         ORDER BY created_at DESC
-         LIMIT ?`,
+         ORDER BY created_at DESC, id DESC
+         LIMIT ? OFFSET ?`,
     )
-    .bind(...values, limit)
+    .bind(...values, limit, offset)
     .all<ShopRow>();
 
   const shops = await hydrateShops(db, result.results ?? []);

@@ -25,7 +25,8 @@ import { todayLocalISODate } from "@/lib/datetime";
 export default function BeautyBookPage({ params }: { params: { shopId: string } }) {
   const searchParams = useSearchParams();
   const initialServiceId = searchParams.get("serviceId");
-  const { checking } = useRequireUser(`/category/beauty/${params.shopId}/book`);
+  const query = searchParams.toString();
+  const { checking } = useRequireUser(`/category/beauty/${params.shopId}/book${query ? `?${query}` : ""}`);
 
   const [services, setServices] = useState<BeautyService[]>([]);
   const [stylists, setStylists] = useState<Stylist[]>([]);

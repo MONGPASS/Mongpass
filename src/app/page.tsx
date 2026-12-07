@@ -1,6 +1,7 @@
 import Link from "next/link";
 import TopBar from "@/components/layout/TopBar";
 import BannerSlider from "@/components/home/BannerSlider";
+import BusinessRegistrationCard from "@/components/home/BusinessRegistrationCard";
 import CategoryGrid from "@/components/home/CategoryGrid";
 import NewsSection from "@/components/home/NewsSection";
 import {
@@ -17,6 +18,8 @@ export default function Home() {
       <TopBar />
       <div className="flex flex-col pt-2">
         <BannerSlider />
+
+        <BusinessRegistrationCard />
 
         {/* Categories first — primary navigation for new visitors */}
         <div className="bg-white pt-4">

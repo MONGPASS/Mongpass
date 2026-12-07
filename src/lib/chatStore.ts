@@ -11,6 +11,7 @@ export interface ChatThread {
   userId: string;
   shopId: string;
   shopName: string;
+  cover?: string | null;
   userName: string;
   lastMessageAt: string;
   lastMessagePreview: string;
@@ -47,25 +48,9 @@ async function postJson<T>(url: string, body: unknown): Promise<T | null> {
   return (await res.json()) as T;
 }
 
-export function threadIdFor(userId: string, shopId: string): string {
-  return `${userId}:${shopId}`;
-}
-
-/** Get-or-create a thread for the current user + given shop. */
-export async function ensureThread(input: {
-  userId: string;
-  userName: string;
-  shopId: string;
-  shopName: string;
-}): Promise<ChatThread | null> {
-  // userId/userName/shopName params are kept for backwards source-compat;
-  // the server derives the user from the session and the shop name from DB.
-  void input.userId;
-  void input.userName;
-  void input.shopName;
-  const data = await postJson<{ thread: ChatThread }>("/api/chat/threads", {
-    shopId: input.shopId,
-  });
+/** Get or create the current customer's thread with this shop. */
+export async function ensureThread(shopId: string): Promise<ChatThread | null> {
+  const data = await postJson<{ thread: ChatThread }>("/api/chat/threads", { shopId });
   return data?.thread ?? null;
 }
 
@@ -78,11 +63,14 @@ export async function findThread(threadId: string): Promise<ChatThread | null> {
 
 export async function loadMessagesForThread(
   threadId: string,
-): Promise<ChatMessage[]> {
-  const data = await getJson<{ messages: ChatMessage[] }>(
-    `/api/chat/threads/${encodeURIComponent(threadId)}/messages`,
+  after?: string,
+): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
+  const query = after ? `?after=${encodeURIComponent(after)}` : "";
+  const data = await getJson<{ messages: ChatMessage[]; hasMore: boolean }>(
+    `/api/chat/threads/${encodeURIComponent(threadId)}/messages${query}`,
   );
-  return data?.messages ?? [];
+  if (!data) throw new Error("Messages unavailable");
+  return data;
 }
 
 export async function sendMessage(input: {
@@ -100,22 +88,15 @@ export async function sendMessage(input: {
   return data?.message ?? null;
 }
 
-export async function loadThreadsForUser(userId: string): Promise<ChatThread[]> {
-  // The server uses the session to scope; userId is unused here.
-  void userId;
-  const data = await getJson<{ threads: ChatThread[] }>(
-    "/api/chat/threads?role=user",
-  );
-  return data?.threads ?? [];
+export async function loadInbox(): Promise<ChatThread[]> {
+  const data = await getJson<{ threads: ChatThread[] }>("/api/chat/threads?role=inbox");
+  if (!data) throw new Error("Inbox unavailable");
+  return data.threads;
 }
 
 export async function loadThreadsForShop(shopId: string): Promise<ChatThread[]> {
-  // The server returns all threads for shops the caller owns, scoped
-  // by session. Filter to a single shop client-side if needed.
-  void shopId;
   const data = await getJson<{ threads: ChatThread[] }>(
-    "/api/chat/threads?role=shop",
+    `/api/chat/threads?role=shop&shopId=${encodeURIComponent(shopId)}`,
   );
   return data?.threads ?? [];
 }
-

@@ -1,8 +1,6 @@
 'use client';
 
-import { ArrowLeft, Plus, Edit2, Trash2, Save, X, Scissors, User } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Plus, Edit2, Trash2, Save, X, Scissors, User } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   BeautyService,
@@ -17,8 +15,7 @@ import {
   updateStylist,
   deleteStylist,
 } from "@/lib/beautyStore";
-import { findShopByOwner } from "@/lib/shopStore";
-import { getCurrentUser } from "@/lib/userStore";
+import { useBizWorkspace } from "@/components/biz/BizWorkspace";
 
 type Tab = "services" | "stylists";
 
@@ -35,7 +32,7 @@ const emptyStylist: Omit<Stylist, "id"> = {
 };
 
 export default function BeautyAdminPage() {
-  const router = useRouter();
+  const { shop } = useBizWorkspace();
   const [shopId, setShopId] = useState<string | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [tab, setTab] = useState<Tab>("services");
@@ -57,22 +54,6 @@ export default function BeautyAdminPage() {
   useEffect(() => {
     let active = true;
     (async () => {
-      const user = await getCurrentUser();
-      if (!active) return;
-      if (!user) {
-        router.replace("/login?redirect=/biz/beauty");
-        return;
-      }
-      const shop = await findShopByOwner(user.id);
-      if (!active) return;
-      if (!shop) {
-        router.replace("/biz/register");
-        return;
-      }
-      if (shop.category !== "beauty") {
-        router.replace("/biz");
-        return;
-      }
       setShopId(shop.id);
       const [svc, sty] = await Promise.all([loadServices(shop.id), loadStylists(shop.id)]);
       if (!active) return;
@@ -81,7 +62,7 @@ export default function BeautyAdminPage() {
       setAuthChecked(true);
     })();
     return () => { active = false; };
-  }, [router]);
+  }, [shop]);
 
   function flash() {
     setSavedFlash(true);
@@ -179,15 +160,8 @@ export default function BeautyAdminPage() {
   }
 
   return (
-    <main className="w-full min-h-screen bg-gray-50 pb-24">
-      <header className="sticky top-0 z-30 bg-white border-b border-gray-200">
-        <div className="flex items-center h-14 px-4 gap-3">
-          <Link href="/biz" className="p-2 -ml-2 hover:bg-gray-100 rounded-full">
-            <ArrowLeft className="w-5 h-5" />
-          </Link>
-          <h1 className="font-bold text-base flex-1">Гоо сайхан удирдах</h1>
-          {savedFlash && <span className="text-xs text-green-600 font-semibold">Хадгалагдлаа</span>}
-        </div>
+    <main className="mx-auto w-full max-w-4xl pb-12">
+      {savedFlash && <p role="status" className="mb-3 rounded-lg bg-green-50 px-4 py-2 text-sm font-semibold text-green-800">Хадгалагдлаа</p>}
         <div className="flex border-b border-gray-100">
           <button
             onClick={() => setTab("services")}
@@ -202,10 +176,10 @@ export default function BeautyAdminPage() {
             Стилист
           </button>
         </div>
-      </header>
+
 
       {tab === "services" && (
-        <div className="px-4 pt-4">
+        <div className="pt-2">
           {!showServiceForm && (
             <button
               onClick={startAddService}
@@ -319,7 +293,7 @@ export default function BeautyAdminPage() {
       )}
 
       {tab === "stylists" && (
-        <div className="px-4 pt-4">
+        <div className="pt-2">
           {!showStylistForm && (
             <button
               onClick={startAddStylist}

@@ -21,7 +21,8 @@ import { todayLocalISODate } from "@/lib/datetime";
 export default function HospitalBookPage({ params }: { params: { shopId: string } }) {
   const searchParams = useSearchParams();
   const initialDoctorId = searchParams.get("doctorId");
-  const { checking } = useRequireUser(`/category/hospital/${params.shopId}/book`);
+  const query = searchParams.toString();
+  const { checking } = useRequireUser(`/category/hospital/${params.shopId}/book${query ? `?${query}` : ""}`);
 
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [selectedDoctorId, setSelectedDoctorId] = useState<string | null>(initialDoctorId);

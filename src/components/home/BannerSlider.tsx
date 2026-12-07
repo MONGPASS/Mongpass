@@ -2,16 +2,16 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { BANNER_GRADIENTS, Banner, defaultBanners, loadBanners } from "@/lib/bannerStore";
+import { BANNER_GRADIENTS, Banner, loadBanners } from "@/lib/bannerStore";
 import { r2Url } from "@/lib/images/upload";
 
 export default function BannerSlider() {
-  const [banners, setBanners] = useState<Banner[]>(defaultBanners);
+  const [banners, setBanners] = useState<Banner[]>([]);
 
   useEffect(() => {
     let active = true;
     loadBanners().then((list) => {
-      if (active) setBanners(list);
+      if (active) setBanners(list ?? []);
     });
     return () => { active = false; };
   }, []);

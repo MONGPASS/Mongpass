@@ -58,6 +58,11 @@ export async function GET(request: Request): Promise<Response> {
   const limit = clampLimit(url.searchParams.get("limit"), 20, 50);
   const conditions = ["shop_id = ?"];
   const values: unknown[] = [shopId];
+  const reviewId = url.searchParams.get("reviewId");
+  if (reviewId) {
+    conditions.push("id = ?");
+    values.push(reviewId);
+  }
   if (cursor) {
     conditions.push("(created_at, id) < (?, ?)");
     values.push(cursor.createdAt, cursor.id);

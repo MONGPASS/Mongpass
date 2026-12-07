@@ -9,6 +9,9 @@ function LoginInner() {
   const searchParams = useSearchParams();
   const redirect = searchParams.get("redirect") ?? "/profile";
 
+  const merchantLogin = /^\/biz(?:[/?]|$)/.test(redirect);
+  const registration = redirect === "/biz/register";
+
   // Server-side OAuth flow — clicking the button hits a Route Handler
   // that sets state/PKCE cookies and 302s the user to Google.
   const signInHref = `/api/auth/google?redirect=${encodeURIComponent(redirect)}`;
@@ -28,9 +31,11 @@ function LoginInner() {
         <div className="w-16 h-16 rounded-2xl bg-primary text-white font-black text-3xl flex items-center justify-center mx-auto mb-5 shadow-md">
           M
         </div>
-        <h2 className="text-xl font-bold text-gray-900 mb-2">MongPass-д тавтай морил</h2>
+        <h2 className="text-xl font-bold text-gray-900 mb-2">{merchantLogin ? (registration ? "Бизнесээ бүртгүүлэх" : "Бизнес төвд нэвтрэх") : "MongPass-д тавтай морил"}</h2>
         <p className="text-sm text-gray-500 mb-8 leading-relaxed">
-          Google акaунтаараа хурдан нэвтрэн орох боломжтой. Утасны дугаар, нууц үг шаардлагагүй.
+          {merchantLogin
+            ? "Дэлгүүрээ удирдах Google бүртгэлээ сонгоорой. Өмнө нь бүртгүүлсэн бол тухайн бүртгэлээрээ нэвтрэхэд бизнес төв тань нээгдэнэ."
+            : "Google бүртгэлээрээ нэвтэрнэ үү. Утасны дугаар, нууц үг шаардлагагүй."}
         </p>
 
         <a
@@ -41,9 +46,23 @@ function LoginInner() {
           <span>Google-ээр нэвтрэх</span>
         </a>
 
+        {merchantLogin ? (
+          <section className="mt-6 rounded-xl border border-gray-200 bg-white p-4 text-left">
+            <h3 className="text-sm font-bold">Анх удаа бүртгүүлж байна уу?</h3>
+            <p className="mt-1 text-sm leading-6 text-gray-600">
+              Нэвтэрсний дараа бизнесийн төрлөө сонгож, нэрээ оруулаад хүсэлтээ илгээнэ.
+              Админ баталгаажуулсны дараа дэлгүүр тань хэрэглэгчдэд харагдана.
+            </p>
+          </section>
+        ) : (
+          <Link href="/biz/register" className="mt-5 inline-block text-sm font-semibold text-blue-700 underline">
+            Бизнесээ бүртгүүлэх
+          </Link>
+        )}
+
         <p className="text-[11px] text-gray-400 mt-6 leading-relaxed">
           Нэвтрэснээр та манай{" "}
-          <Link href="/" className="underline">үйлчилгээний нөхцөл</Link>-ийг
+          <Link href="/terms" className="underline">үйлчилгээний нөхцөл</Link>-ийг
           хүлээн зөвшөөрсөнд тооцогдоно.
         </p>
       </div>

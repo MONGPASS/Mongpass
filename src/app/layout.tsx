@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
+import { AppInstall } from "@/components/layout/AppInstall";
 
 // Inter — free, SIL Open Font License. The latin + cyrillic subsets
 // cover Mongolian (Cyrillic script) so headings and body share the
@@ -18,6 +19,9 @@ const sans = Inter({
 // metadataBase anchors the og:image to the canonical domain even when
 // a preview deployment is being shared.
 export const metadata: Metadata = {
+  manifest: "/manifest.webmanifest",
+  appleWebApp: { capable: true, title: "MongPass", statusBarStyle: "default" },
+  icons: { apple: { url: "/icons/mongpass-180.png", sizes: "180x180" } },
   metadataBase: new URL("https://mongpass.kr"),
   title: "MongPass — Солонгос дахь монголчуудын цогц платформ",
   description:
@@ -54,7 +58,7 @@ export default function RootLayout({
     <html lang="mn">
       <body className={`${sans.variable} font-sans antialiased`}>
         <div className="mobile-container">
-          {children}
+          <AppInstall>{children}</AppInstall>
         </div>
       </body>
     </html>

@@ -107,6 +107,12 @@ export default function CommunityPostDetailPage({ params }: { params: { postId: 
     setComments(cs);
   }
 
+  useEffect(() => {
+    if (comments.length && window.location.hash.startsWith("#comment-")) {
+      document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: "center" });
+    }
+  }, [comments]);
+
   if (post === undefined) {
     return <main className="w-full min-h-screen bg-gray-50" />;
   }
@@ -210,7 +216,7 @@ export default function CommunityPostDetailPage({ params }: { params: { postId: 
             {comments.map((c) => {
               const myComment = user?.id === c.authorId;
               return (
-                <div key={c.id} className="px-5 py-3.5">
+                <div key={c.id} id={`comment-${c.id}`} className="scroll-mt-16 px-5 py-3.5 target:bg-orange-50">
                   <div className="flex items-start justify-between gap-2 mb-1">
                     <div className="flex items-center gap-2">
                       <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 text-[10px] font-bold">

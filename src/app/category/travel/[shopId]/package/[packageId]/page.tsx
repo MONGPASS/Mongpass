@@ -11,8 +11,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { TravelPackage, findTravelPackage } from "@/lib/travelPackageStore";
 import { Shop, findShopById } from "@/lib/shopStore";
-import { ensureThread, threadIdFor } from "@/lib/chatStore";
-import { getCurrentUser } from "@/lib/userStore";
+import { useShopChat } from "@/lib/useShopChat";
 import { r2Url } from "@/lib/images/upload";
 
 /**
@@ -34,7 +33,7 @@ export default function TravelPackageDetailPage({
   const [shop, setShop] = useState<Shop | null>(null);
   const [activeImg, setActiveImg] = useState(0);
   const [openDay, setOpenDay] = useState<number>(1);
-  const [busy, setBusy] = useState(false);
+  const { openChat, busy, error } = useShopChat(shop?.id ?? "");
 
   useEffect(() => {
     let active = true;
@@ -50,28 +49,6 @@ export default function TravelPackageDetailPage({
     return () => { active = false; };
   }, [params.shopId, params.packageId]);
 
-  async function openChat() {
-    if (!shop || busy) return;
-    setBusy(true);
-    try {
-      const user = await getCurrentUser();
-      if (!user) {
-        router.push(
-          `/login?redirect=/category/travel/${encodeURIComponent(params.shopId)}/package/${encodeURIComponent(params.packageId)}`,
-        );
-        return;
-      }
-      await ensureThread({
-        userId: user.id,
-        userName: user.name,
-        shopId: shop.id,
-        shopName: shop.name,
-      });
-      router.push(`/chat/${encodeURIComponent(threadIdFor(user.id, shop.id))}`);
-    } finally {
-      setBusy(false);
-    }
-  }
 
   if (pkg === undefined) {
     return <main className="w-full min-h-screen bg-white" />;
@@ -304,6 +281,7 @@ export default function TravelPackageDetailPage({
           for the actual conversion. Sold-out packages drop the book
           CTA and gray out the row. */}
       <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 px-4 py-3 z-40">
+        {error && <p role="alert" className="pb-2 text-center text-sm text-red-700">{error}</p>}
         <div className="max-w-[480px] mx-auto flex gap-2">
           <button
             onClick={openChat}

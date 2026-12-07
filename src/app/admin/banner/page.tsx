@@ -21,6 +21,10 @@ const empty: Omit<Banner, "id"> = {
 
 export default function AdminBannerPage() {
   const [banners, setBanners] = useState<Banner[]>([]);
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [form, setForm] = useState<Omit<Banner, "id">>(empty);
@@ -28,22 +32,30 @@ export default function AdminBannerPage() {
 
   useEffect(() => {
     let active = true;
+    setLoadFailed(false);
     loadBanners().then((list) => {
-      if (active) setBanners(list);
+      if (!active) return;
+      if (!list) { setLoadFailed(true); return; }
+      setBanners(list);
+      setReady(true);
     });
     return () => { active = false; };
-  }, []);
+  }, [attempt]);
 
   async function persist(next: Banner[]) {
-    // Optimistic update: render immediately, sync to server, then
-    // overwrite local state with the server's response (which carries
-    // any server-minted ids for new entries).
-    setBanners(next);
+    if (busy || !ready) return false;
+    setBusy(true);
+    setSavedFlash(false);
     const saved = await saveBanners(next);
-    if (saved) setBanners(saved);
-    else alert("Хадгалж чадсангүй. Сүлжээгээ шалгана уу.");
+    setBusy(false);
+    if (!saved) {
+      alert("Хадгалж чадсангүй. Сүлжээгээ шалгана уу.");
+      return false;
+    }
+    setBanners(saved);
     setSavedFlash(true);
     setTimeout(() => setSavedFlash(false), 1500);
+    return true;
   }
 
   function startAdd() {
@@ -65,18 +77,16 @@ export default function AdminBannerPage() {
     setIsAdding(false);
   }
 
-  function submit() {
+  async function submit() {
     // A banner is valid as long as it has *something* to show — either
     // an image or text. This lets admins post designed banners with
     // the copy already baked into the artwork.
     const hasText = form.title.trim().length > 0 || form.badge.trim().length > 0;
     if (!form.imageR2Key && !hasText) return;
     if (isAdding) {
-      persist([...banners, { id: newBannerId(), ...form }]);
-      setIsAdding(false);
+      if (await persist([...banners, { id: newBannerId(), ...form }])) setIsAdding(false);
     } else if (editingId) {
-      persist(banners.map((b) => (b.id === editingId ? { id: b.id, ...form } : b)));
-      setEditingId(null);
+      if (await persist(banners.map((b) => (b.id === editingId ? { id: b.id, ...form } : b)))) setEditingId(null);
     }
   }
 
@@ -97,8 +107,10 @@ export default function AdminBannerPage() {
 
   const showForm = isAdding || editingId !== null;
 
+  if (loadFailed) return <p role="alert">Баннер уншиж чадсангүй. <button onClick={() => setAttempt(n => n + 1)} className="underline">Дахин оролдох</button></p>;
+  if (!ready) return <p role="status">Уншиж байна…</p>;
   return (
-    <>
+    <fieldset disabled={busy} className="min-w-0">
       {savedFlash && (
         <div className="bg-green-50 border-b border-green-200 px-4 py-2 text-center text-[12px] font-bold text-green-700">
           ✓ Хадгалагдлаа
@@ -416,6 +428,6 @@ export default function AdminBannerPage() {
         )}
         </div>
       </div>
-    </>
+    </fieldset>
   );
 }

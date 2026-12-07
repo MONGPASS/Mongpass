@@ -139,7 +139,7 @@ export default function RestaurantCheckoutPage({ params }: { params: { shopId: s
             1. Сонгосон зүйлс <span className="text-[11px] font-medium text-gray-400">({totalCount})</span>
           </h2>
           {cart.length === 0 ? (
-            <p className="text-center text-gray-400 text-sm py-6">Сагс хоосон байна</p>
+            <p className="text-center text-gray-400 text-sm py-6">Сагс хоосон байна. <Link className="underline text-primary" href={`/category/restaurant/${params.shopId}?tab=service`}>Цэс үзэх</Link></p>
           ) : (
             <div className="divide-y divide-gray-100">
               {cart.map((item) => (

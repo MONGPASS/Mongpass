@@ -1,112 +1,40 @@
 'use client';
 
-import { ArrowLeft, Share2, AlertCircle, Check, Edit3, ShoppingBag, Camera, Home, PlusSquare, MessageCircle, Settings, X } from "lucide-react";
+import { Share2, Check, Edit3, ShoppingBag, Camera, Store, MessageCircle, Star, Megaphone, Package, X } from "lucide-react";
 import { parseTimestamp } from "@/lib/datetime";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect } from "react";
 import { usePolling } from "@/lib/usePolling";
 import { getCategoryInfo } from "@/lib/categories";
 import { ShopCategory } from "@/components/shop/types";
-import { BeautyAppointment, CargoOrder, HospitalAppointment, MeatOrder, ORDER_STATUS_LABEL, OrderStatus, RestaurantOrder, TravelBooking, formatPrice, getStatusFlow, getStatusLabel, loadOrdersByShop, updateOrderStatus } from "@/lib/orderStore";
-import { loadBadges } from "@/lib/badgeStore";
-import { Shop, findShopByOwner, isShopOpen, toggleOpen, updateShop } from "@/lib/shopStore";
+import { BeautyAppointment, CargoOrder, HospitalAppointment, MeatOrder, ORDER_STATUS_LABEL, OrderStatus, RestaurantOrder, TravelBooking, formatPrice, getStatusFlow, getStatusLabel, fetchOrdersPage, type Order, updateOrderStatus } from "@/lib/orderStore";
+import { WorkCard } from "@/components/management/ManagementShell";
+import { useBizWorkspace } from "@/components/biz/BizWorkspace";
+import { ReviewTab } from "@/components/shop/tabs/CommonTabs";
+import { SHOP_STATUS_LABEL, isShopOpen, toggleOpen, updateShop } from "@/lib/shopStore";
 import { HOSPITAL_SPECIALTIES } from "@/lib/hospitalSpecialties";
-import { getCurrentUser } from "@/lib/userStore";
 import { BizChatThreadList } from "@/components/biz/BizChatThreadList";
 import { r2Url, uploadImage } from "@/lib/images/upload";
 import { shareUrl } from "@/lib/share";
 import { PushStatus, disablePush, enablePush, getPushStatus } from "@/lib/pushClient";
 
-const CATEGORY_HAS_DEDICATED_ORDERS_UI: ShopCategory[] = ["cargo", "restaurant", "food", "hospital", "beauty", "meat", "travel"];
-
-// Top-level wrapper provides the Suspense boundary required when
-// useSearchParams() is used during render — without it Next.js fails
-// the build trying to statically prerender this page.
 export default function BizProfilePage() {
-  return (
-    <Suspense fallback={<main className="w-full min-h-screen bg-gray-50" />}>
-      <BizProfilePageInner />
-    </Suspense>
-  );
-}
-
-function BizProfilePageInner() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const [authChecked, setAuthChecked] = useState(false);
-  const [currentShop, setCurrentShop] = useState<Shop | null>(null);
-  const [activeTab, setActiveTab] = useState("Нүүр");
-  const [isEditingProfile, setIsEditingProfile] = useState(false);
-  const [shopName, setShopName] = useState("");
-  const [shopImages, setShopImages] = useState<string[]>([]);
-  const [savedFlash, setSavedFlash] = useState(false);
-  // Count of "pending" orders across all shops the owner runs. Drives
-  // both the red badge on the Захиалга tab and the alert banner on
-  // the Нүүр home tab. Polled every 8s while the page is open so a
-  // newly-placed order surfaces without a manual refresh.
-  const [pendingOrderCount, setPendingOrderCount] = useState(0);
-  const shopCategoryInfo = currentShop ? getCategoryInfo(currentShop.category) : null;
+  const { shop: currentShop, setShop: setCurrentShop, section, pending } = useBizWorkspace();
+  const shopCategoryInfo = getCategoryInfo(currentShop.category);
+  const search = useSearchParams();
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Auth/shop gate: redirect to /login or /biz/register if needed.
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      const user = await getCurrentUser();
-      if (!active) return;
-      if (!user) {
-        router.replace("/login?redirect=/biz");
-        return;
-      }
-      const shop = await findShopByOwner(user.id);
-      if (!active) return;
-      if (!shop) {
-        router.replace("/biz/register");
-        return;
-      }
-      setCurrentShop(shop);
-      setShopName(shop.name);
-      setShopImages(shop.images ?? []);
-      setFormData({
-        hours: shop.openHours ?? "",
-        phone: shop.contactPhone ?? "",
-        facebook: shop.facebook ?? "",
-        instagram: shop.instagram ?? "",
-        address: shop.address ?? "",
-      });
-      setSpecialty(shop.specialty ?? "");
-      setAuthChecked(true);
-    })();
-    return () => { active = false; };
-  }, [router]);
-
-  useEffect(() => {
-    const tab = searchParams.get('tab');
-    if (tab === 'chat') {
-      setActiveTab('Чат');
-      setIsEditingProfile(true);
-    }
-  }, [searchParams]);
-
-  // Poll the pending-order count so a customer placing an order while
-  // the owner is on /biz lights up the red badge. The Захиалга lists
-  // also refresh themselves when their tab is visible, so this keeps
-  // the cross-tab badge in sync without coupling. Paused while the tab
-  // is hidden and refreshed on return — shop owners tend to leave this
-  // page parked all day.
-  const refreshPendingCount = useCallback(() => {
-    loadBadges().then((b) => setPendingOrderCount(b.bizPendingOrders));
-  }, []);
-  usePolling(refreshPendingCount, 15000, authChecked && currentShop !== null);
-
+  const [shopName, setShopName] = useState(currentShop.name);
+  const [shopImages, setShopImages] = useState(currentShop.images ?? []);
+  const [savedFlash, setSavedFlash] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [shopLinkCopied, setShopLinkCopied] = useState(false);
 
   // The owner's share button spreads their *customer-facing* page —
   // /biz itself is private to them and useless to a customer.
   async function handleShareShop() {
-    if (!currentShop) return;
     const outcome = await shareUrl({
       title: currentShop.name,
       path: `/category/${currentShop.category}/${currentShop.id}`,
@@ -160,7 +88,6 @@ function BizProfilePageInner() {
   };
 
   const removeImage = async (index: number) => {
-    if (!currentShop) return;
     const key = shopImages[index];
     if (!key) return;
     const res = await fetch(
@@ -172,160 +99,91 @@ function BizProfilePageInner() {
     }
   };
 
-  // Editable shop profile fields. Initial values come from currentShop
-  // once it loads (see auth useEffect above).
   const [formData, setFormData] = useState({
-    hours: "",
-    phone: "",
-    facebook: "",
-    instagram: "",
-    address: "",
+    hours: currentShop.openHours ?? "",
+    phone: currentShop.contactPhone ?? "",
+    facebook: currentShop.facebook ?? "",
+    instagram: currentShop.instagram ?? "",
+    address: currentShop.address ?? "",
+    description: currentShop.description ?? "",
   });
   // Hospital sub-category (Эмнэлгийн төрөл) — only meaningful when
   // the shop's category === "hospital". Drives the customer-side
   // /category/hospital tab filter.
-  const [specialty, setSpecialty] = useState<string>("");
+  const [specialty, setSpecialty] = useState(currentShop.specialty ?? "");
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
   async function handleShopSave() {
-    if (!currentShop) return;
-    // PATCH only the editable text fields. Image uploads land in Phase 5
-    // (presigned R2 PUT URLs); editing a rejected shop implicitly
-    // re-enters review, handled server-side. Notice CRUD lives at /biz/notices.
-    const next = await updateShop(currentShop.id, {
-      name: shopName.trim() || currentShop.name,
-      openHours: formData.hours.trim() || undefined,
-      contactPhone: formData.phone.trim() || undefined,
-      facebook: formData.facebook.trim() || undefined,
-      instagram: formData.instagram.trim() || undefined,
-      address: formData.address.trim() || undefined,
-      // Only PATCH specialty for hospital shops; for any other category
-      // the server clamps it to NULL anyway, so don't even send it.
-      ...(currentShop.category === "hospital"
-        ? { specialty: specialty.trim() || null }
-        : {}),
-    });
-    if (next) {
+    if (busy || !shopName.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      const next = await updateShop(currentShop.id, {
+        name: shopName.trim(), description: formData.description.trim(),
+        openHours: formData.hours.trim(), contactPhone: formData.phone.trim(),
+        facebook: formData.facebook.trim(), instagram: formData.instagram.trim(),
+        address: formData.address.trim(),
+        ...(currentShop.category === "hospital" ? { specialty: specialty.trim() || null } : {}),
+      });
+      if (!next) throw new Error("Save failed");
       setCurrentShop(next);
       setSavedFlash(true);
       setTimeout(() => setSavedFlash(false), 1500);
+    } catch {
+      setError("Мэдээллийг хадгалж чадсангүй. Дахин оролдоно уу.");
+    } finally {
+      setBusy(false);
     }
   }
 
-  // Wait for auth/shop checks before rendering. The useEffect above will
-  // already have triggered a redirect if needed.
-  if (!authChecked || !currentShop || !shopCategoryInfo) {
-    return <main className="w-full min-h-screen bg-gray-50" />;
+  async function changeOpen() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const next = await toggleOpen(currentShop.id);
+      if (!next) throw new Error("Update failed");
+      setCurrentShop(next);
+    } catch {
+      setError("Төлвийг шинэчилж чадсангүй. Дахин оролдоно уу.");
+    } finally {
+      setBusy(false);
+    }
   }
 
+  const profileFields = [
+    { label: "Танилцуулга", value: currentShop.description },
+    { label: "Цагийн хуваарь", value: currentShop.openHours },
+    { label: "Утас", value: currentShop.contactPhone },
+    { label: "Хаяг", value: currentShop.address },
+    { label: "Дэлгүүрийн зураг", value: shopImages[0] },
+  ];
+  const missing = profileFields.filter(field => !field.value);
   return (
-    /* Desktop shell — only kicks in at lg+. `lg:fixed lg:inset-0` lets
-       the page break out of the customer-app .mobile-container (480px
-       max-width) and use the full viewport, mirroring the admin shell.
-       On mobile this stays a normal-flow div with bottom-nav padding. */
-    <div className="w-full min-h-screen bg-gray-50 relative pb-20 lg:pb-0 lg:fixed lg:inset-0 lg:z-40 lg:flex lg:overflow-hidden">
-      {/* PC sidebar — replaces the mobile bottom nav at lg+. */}
-      <BizSidebar
-        currentShop={currentShop}
-        shopCategoryInfo={shopCategoryInfo}
-        activeTab={activeTab}
-        isEditingProfile={isEditingProfile}
-        pendingOrderCount={pendingOrderCount}
-        onSelectTab={(t) => { setIsEditingProfile(false); setActiveTab(t); }}
-        onEditProfile={() => { setIsEditingProfile(true); setActiveTab("Нүүр"); }}
-        onProductsClick={() => {
-          setIsEditingProfile(false);
-          if (shopCategoryInfo.adminRoute) {
-            router.push(shopCategoryInfo.adminRoute);
-          } else {
-            setActiveTab("Бүтээгдэхүүн");
-          }
-        }}
-        onNoticesClick={() => router.push("/biz/notices")}
-        onToggleOpen={async () => {
-          const next = await toggleOpen(currentShop.id);
-          if (next) setCurrentShop(next);
-        }}
-      />
-
-      {/* Right-pane scroll container on desktop; on mobile this is a
-          static div whose children render the existing layout. */}
-      <div className="lg:flex-1 lg:min-w-0 lg:overflow-auto">
-        <div className="lg:max-w-5xl lg:mx-auto">
-
-      {/* Top Bar — mobile only. The desktop sidebar replaces it. */}
-      <div className="lg:hidden flex items-center justify-between p-4 bg-white sticky top-0 z-50 shadow-sm border-b border-gray-100">
-        <button onClick={() => router.back()} className="p-1 -ml-1 text-gray-900 active:bg-gray-100 rounded-full transition-colors">
-          <ArrowLeft size={28} strokeWidth={1.5} />
-        </button>
-        <div className="flex items-center gap-4 text-gray-900">
-          <button onClick={handleShareShop} aria-label="Дэлгүүрээ хуваалцах">
-            {shopLinkCopied ? (
-              <Check size={24} strokeWidth={2} className="text-green-600" />
-            ) : (
-              <Share2 size={24} strokeWidth={1.5} />
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* Shop type + open/closed toggle */}
-      <div className="bg-white px-4 py-2.5 border-b border-gray-100 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-            Дэлгүүрийн төрөл
-          </span>
-          <span className="text-[12px] font-bold text-gray-900 bg-gray-100 px-2 py-0.5 rounded-md">
-            {shopCategoryInfo.label}
-          </span>
-        </div>
-        <button
-          onClick={async () => {
-            const next = await toggleOpen(currentShop.id);
-            if (next) setCurrentShop(next);
-          }}
-          className={`flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border transition-colors ${
-            isShopOpen(currentShop)
-              ? "bg-green-50 text-green-700 border-green-200"
-              : "bg-red-50 text-red-700 border-red-200"
-          }`}
-        >
-          <span
-            className={`w-2 h-2 rounded-full ${
-              isShopOpen(currentShop) ? "bg-green-500" : "bg-red-500"
-            }`}
-          />
-          {isShopOpen(currentShop) ? "Нээлттэй" : "Хаалттай"}
-        </button>
-      </div>
-
-      {/* Approval status banner.
-          Each variant ends with a primary action button so a freshly-
-          registered owner doesn't have to hunt for the Засах tab in
-          the bottom nav. Clicking the button enters edit mode in
-          place — same as tapping "Засах" at the bottom. */}
-      {currentShop.status === "pending" && !isEditingProfile && (
+    <div className="space-y-4">
+      {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+      {currentShop.status === "pending" && (section === "home" || section === "profile") && (
         <div className="bg-yellow-50 border-b border-yellow-200 px-4 py-3">
           <p className="text-[13px] font-bold text-yellow-800 mb-0.5">
-            ⏳ Хүлээгдэж буй — Удахгүй баталгаажна
+            Бүртгүүлэх хүсэлт илгээгдсэн
           </p>
           <p className="text-[11px] text-yellow-700 leading-relaxed mb-2.5">
-            Таны дэлгүүр одоогоор хэрэглэгчдэд харагдахгүй байна. Дэлгүүрийн мэдээллээ бүрэн
-            оруулсан байх тусам баталгаажуулалт хурдан болно.
+            Админ хүсэлтийг шалгаж байна. Баталгаажуулсны дараа дэлгүүр тань хэрэглэгчдэд харагдана.
+            Энэ хооронд дэлгүүрийн мэдээллээ бөглөж болно.
           </p>
-          <button
-            onClick={() => { setIsEditingProfile(true); setActiveTab("Нүүр"); }}
+          {section === "home" && <Link
+            href="/biz?tab=profile"
             className="inline-flex items-center gap-1.5 bg-yellow-800 text-white text-[12px] font-bold px-3.5 py-2 rounded-lg active:scale-[0.98] transition-transform"
           >
             <Edit3 className="w-3.5 h-3.5" />
             Профайл бөглөх →
-          </button>
+          </Link>}
         </div>
       )}
-      {currentShop.status === "rejected" && !isEditingProfile && (
+      {currentShop.status === "rejected" && (section === "home" || section === "profile") && (
         <div className="bg-red-50 border-b border-red-200 px-4 py-3">
           <p className="text-[13px] font-bold text-red-800 mb-0.5">
             ❌ Татгалзсан
@@ -339,81 +197,18 @@ function BizProfilePageInner() {
             Засах хэсгээс мэдээллээ засаад дахин хадгална уу — автоматаар шинэ баталгаажуулалтын
             хүсэлт үүсэх болно.
           </p>
-          <button
-            onClick={() => { setIsEditingProfile(true); setActiveTab("Нүүр"); }}
+          {section === "home" && <Link
+            href="/biz?tab=profile"
             className="inline-flex items-center gap-1.5 bg-red-600 text-white text-[12px] font-bold px-3.5 py-2 rounded-lg active:scale-[0.98] transition-transform"
           >
             <Edit3 className="w-3.5 h-3.5" />
             Профайл засах →
-          </button>
+          </Link>}
         </div>
       )}
 
-      {isEditingProfile && (
-        <>
-          {/* Warning Banner */}
-          {(() => {
-            const missingFields: string[] = [];
-            if (!shopName.trim()) missingFields.push("Дэлгүүрийн нэр");
-            if (!formData.hours.trim()) missingFields.push("Цагийн хуваарь");
-            if (!formData.phone.trim()) missingFields.push("Утасны дугаар");
-            if (!formData.facebook.trim()) missingFields.push("Facebook холбоос");
-            if (!formData.instagram.trim()) missingFields.push("Instagram холбоос");
-            if (!formData.address.trim()) missingFields.push("Хаяг / Байршил");
-            if (shopImages.length === 0) missingFields.push("Дэлгүүрийн зураг");
-
-            return missingFields.length > 0 ? (
-              <div className="bg-red-50 px-5 py-3 flex gap-3 text-red-600">
-                <AlertCircle size={18} className="shrink-0 mt-0.5 fill-red-600 text-white" />
-                <div>
-                  <p className="text-[13px] font-medium leading-snug mb-1.5">
-                    Дараах мэдээллийг оруулна уу:
-                  </p>
-                  <ul className="text-[12px] font-medium list-disc list-inside flex flex-col gap-0.5 mb-1.5">
-                    {missingFields.map((f) => (
-                      <li key={f}>{f}</li>
-                    ))}
-                  </ul>
-                  <p className="text-[11px] text-red-400">Үйлчлүүлэгчдэд харагдахгүй байна</p>
-                </div>
-              </div>
-            ) : (
-              <div className="bg-green-50 px-5 py-3 flex gap-3 text-green-700">
-                <p className="text-[13px] font-bold leading-snug">
-                  ✅ Бүх мэдээлэл бүрэн оруулсан байна!
-                </p>
-              </div>
-            );
-          })()}
-
-          <div className="bg-white p-5 border-b border-gray-100">
-            <div className="flex items-start justify-between mb-3">
-              <div>
-                <div className="flex items-end gap-2 mt-1 mb-1">
-                  <h1 className="text-[22px] font-bold text-gray-900 leading-none">{shopName}</h1>
-                  <button 
-                    onClick={() => {
-                      setIsEditingProfile(false);
-                    }} 
-                    className={`flex items-center gap-1 text-[12px] font-bold px-2.5 py-1 rounded-md transition-colors shrink-0 bg-gray-100 text-gray-700 hover:bg-gray-200`}
-                  >
-                    <ArrowLeft size={12} strokeWidth={2.5} /> Гарах
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-        </>
-      )}
-      
-      {/* Content Form Edit Area */}
-      <div className="bg-gray-50 min-h-[50vh] pb-8 pt-2">
-        {activeTab === "Нүүр" && (
-          <>
-            {isEditingProfile ? (
-              <div className="bg-white mt-2 p-5 border-y border-gray-100 flex flex-col gap-5">
-                
+      {section === "profile" && (
+        <div className="flex max-w-3xl flex-col gap-5 rounded-2xl border border-stone-200 bg-white p-5 lg:p-7">
                 <div className="flex flex-col gap-2 mb-2">
                   <label className="text-[14px] font-bold text-gray-900">Дэлгүүрийн зураг оруулах</label>
                   <input
@@ -464,8 +259,9 @@ function BizProfilePageInner() {
                 
                 {/* Дэлгүүрийн нэр */}
                 <div className="flex flex-col gap-2">
-                  <label className="text-[13px] font-bold text-gray-700">Дэлгүүрийн нэр</label>
+                  <label htmlFor="shop-name" className="text-[13px] font-bold text-gray-700">Дэлгүүрийн нэр</label>
                   <input
+                    id="shop-name"
                     name="name"
                     value={shopName}
                     onChange={(e) => setShopName(e.target.value)}
@@ -473,6 +269,11 @@ function BizProfilePageInner() {
                   />
                 </div>
 
+                <label className="grid gap-2 text-sm font-bold">
+                  Дэлгүүрийн танилцуулга
+                  <textarea name="description" rows={3} value={formData.description} onChange={handleChange}
+                    className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 font-normal" />
+                </label>
                 {/* Эмнэлгийн төрөл — only for hospital category. */}
                 {currentShop.category === "hospital" && (
                   <div className="flex flex-col gap-2">
@@ -494,8 +295,9 @@ function BizProfilePageInner() {
 
                 {/* Цагийн хуваарь */}
                 <div className="flex flex-col gap-2">
-                  <label className="text-[13px] font-bold text-gray-700">Цагийн хуваарь</label>
+                  <label htmlFor="shop-hours" className="text-[13px] font-bold text-gray-700">Цагийн хуваарь</label>
                   <input
+                    id="shop-hours"
                     name="hours"
                     value={formData.hours}
                     onChange={handleChange}
@@ -506,8 +308,9 @@ function BizProfilePageInner() {
 
                 {/* Утасны дугаар */}
                 <div className="flex flex-col gap-2">
-                  <label className="text-[13px] font-bold text-gray-700">Утасны дугаар</label>
+                  <label htmlFor="shop-phone" className="text-[13px] font-bold text-gray-700">Утасны дугаар</label>
                   <input
+                    id="shop-phone"
                     name="phone"
                     type="tel"
                     value={formData.phone}
@@ -519,8 +322,9 @@ function BizProfilePageInner() {
 
                 {/* Facebook */}
                 <div className="flex flex-col gap-2">
-                  <label className="text-[13px] font-bold text-gray-700">Facebook холбоос</label>
+                  <label htmlFor="shop-facebook" className="text-[13px] font-bold text-gray-700">Facebook холбоос</label>
                   <input
+                    id="shop-facebook"
                     name="facebook"
                     value={formData.facebook}
                     onChange={handleChange}
@@ -531,8 +335,9 @@ function BizProfilePageInner() {
 
                 {/* Instagram */}
                 <div className="flex flex-col gap-2">
-                  <label className="text-[13px] font-bold text-gray-700">Instagram холбоос</label>
+                  <label htmlFor="shop-instagram" className="text-[13px] font-bold text-gray-700">Instagram холбоос</label>
                   <input
+                    id="shop-instagram"
                     name="instagram"
                     value={formData.instagram}
                     onChange={handleChange}
@@ -543,8 +348,9 @@ function BizProfilePageInner() {
 
                 {/* Хаяг / Байршил */}
                 <div className="flex flex-col gap-2">
-                  <label className="text-[13px] font-bold text-gray-700">Хаяг / Байршил</label>
+                  <label htmlFor="shop-address" className="text-[13px] font-bold text-gray-700">Хаяг / Байршил</label>
                   <input
+                    id="shop-address"
                     name="address"
                     value={formData.address}
                     onChange={handleChange}
@@ -555,6 +361,7 @@ function BizProfilePageInner() {
 
                 <button
                   onClick={handleShopSave}
+                  disabled={busy || !shopName.trim()}
                   className="w-full mt-4 bg-gray-900 text-white font-bold py-3.5 rounded-xl text-[15px] shadow-md hover:bg-gray-800 transition-colors active:scale-[0.98] flex items-center justify-center gap-2"
                 >
                   {savedFlash ? (
@@ -562,356 +369,88 @@ function BizProfilePageInner() {
                       <span className="text-green-300">✓</span> Хадгалагдлаа
                     </>
                   ) : (
-                    "Бүх өөрчлөлт хадгалах"
+                    busy ? "Хадгалж байна…" : "Бүх өөрчлөлт хадгалах"
                   )}
                 </button>
+        </div>
+      )}
+      {section === "home" && (
+        <>
+          <section className="flex flex-wrap items-center justify-between gap-5 rounded-2xl border border-stone-200 bg-white p-5 lg:p-7">
+            <div className="flex min-w-0 items-center gap-4">
+              <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-2xl bg-[#f9e8d9] text-[#a74421]">
+                {shopImages[0] ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={r2Url(shopImages[0])} alt="" className="h-full w-full object-cover" />
+                ) : <Store size={30} />}
               </div>
-            ) : (
-              <div className="space-y-2">
-                {/* New-order alert — surfaces above everything else on
-                    the Нүүр tab whenever there's at least one pending
-                    order. Clicking jumps straight to the Захиалга tab
-                    so the owner can act on it. */}
-                {pendingOrderCount > 0 && (
-                  <button
-                    onClick={() => setActiveTab("Захиалга")}
-                    className="w-full mt-2 bg-red-50 border-y border-red-200 px-5 py-3 flex items-center gap-3 active:bg-red-100 transition-colors text-left"
-                  >
-                    <div className="w-9 h-9 rounded-full bg-red-500 text-white flex items-center justify-center shrink-0 font-bold text-sm">
-                      {pendingOrderCount > 99 ? "99+" : pendingOrderCount}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-bold text-[14px] text-red-700">
-                        Шинэ захиалга хүлээгдэж байна
-                      </p>
-                      <p className="text-[12px] text-red-600">
-                        Хариу үйлдэл хүлээж буй захиалгууд байна. Үзэх →
-                      </p>
-                    </div>
-                  </button>
-                )}
-
-                <div className="bg-white mt-2 p-5 border-y border-gray-100 flex flex-col gap-4">
-                  <h3 className="font-bold text-gray-900 text-[16px]">
-                    Сайн байна уу, {currentShop.name}!
-                  </h3>
-                  <p className="text-[13px] text-gray-600 leading-relaxed">
-                    Дээд талын <b>Засах</b> цэснээс дэлгүүрийн мэдээллээ удирдах,
-                    <b> Захиалга</b> цэснээс ирсэн захиалгуудыг харах,
-                    <b> Чат</b> цэснээс үйлчлүүлэгчтэй харилцаж болно.
-                  </p>
-                  <PushOptInCard />
-                  {/* Owners reply to reviews from their public page's
-                      Сэтгэгдэл tab — give them a direct way there. */}
-                  <Link
-                    href={`/category/${currentShop.category}/${currentShop.id}`}
-                    className="flex items-center justify-between bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 active:bg-gray-100 transition-colors"
-                  >
-                    <span className="text-[13px] font-bold text-gray-700">
-                      🏪 Дэлгүүрийн нүүр хуудсаа үзэх
-                    </span>
-                    <span className="text-[12px] text-gray-400">
-                      сэтгэгдэлд хариулах →
-                    </span>
-                  </Link>
-                  <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 text-[12px] text-blue-700 leading-relaxed">
-                    📊 Хандалт, орлого зэрэг статистик удахгүй нэмэгдэнэ.
-                  </div>
-                </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-stone-500">{shopCategoryInfo.label} · {SHOP_STATUS_LABEL[currentShop.status]}</p>
+                <h2 className="mt-1 break-words text-xl font-extrabold tracking-tight">{currentShop.name}</h2>
               </div>
-            )}
-          </>
-        )}
-        
+            </div>
+            <div className="flex items-center gap-2">
+              <button disabled={busy} aria-pressed={isShopOpen(currentShop)} onClick={changeOpen}
+                className="flex items-center gap-2 rounded-full border border-stone-200 px-3 py-2 text-sm font-bold">
+                <span className={`h-2 w-2 rounded-full ${isShopOpen(currentShop) ? "bg-green-600" : "bg-stone-400"}`} />
+                {isShopOpen(currentShop) ? "Нээлттэй" : "Хаалттай"}
+              </button>
+              {currentShop.status === "approved" && <button onClick={handleShareShop} aria-label="Дэлгүүрээ хуваалцах" className="rounded-full border border-stone-200 p-2">
+                {shopLinkCopied ? <Check size={17} /> : <Share2 size={17} />}
+              </button>}
+            </div>
+          </section>
+          <section className="pt-3">
+            <h2 className="mb-3 text-base font-bold">Дэлгүүрийн үйл ажиллагаа</h2>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+              {currentShop.category !== "car" && currentShop.category !== "other" &&
+                <WorkCard icon={ShoppingBag} href="/biz?tab=orders&status=pending" label="Шинэ захиалга" value={pending} accent />}
+              <WorkCard icon={Star} href="/biz?tab=reviews" label="Үйлчлүүлэгчийн сэтгэгдэл" value={currentShop.reviewCount ?? 0} />
+              <WorkCard icon={Megaphone} href="/biz/notices" label="Дэлгүүрийн мэдээ" value={currentShop.notices?.length ?? 0} />
+            </div>
+          </section>
+          <section className="pt-3">
+            <h2 className="mb-3 text-base font-bold">Хурдан үйлдэл</h2>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+              <WorkCard icon={MessageCircle} href="/biz?tab=chat" label="Үйлчлүүлэгчийн чат" />
+              {shopCategoryInfo.adminRoute && <WorkCard icon={Package} href={shopCategoryInfo.adminRoute} label={`${shopCategoryInfo.productLabel} удирдах`} />}
+              <WorkCard icon={Edit3} href="/biz?tab=profile" label="Мэдээллээ засах" />
+            </div>
+          </section>
+          {missing.length > 0 && <Link href="/biz?tab=profile" className="block rounded-2xl border border-stone-200 bg-white p-5 hover:border-orange-300">
+            <div className="flex items-center justify-between gap-3"><h2 className="font-bold">Профайл бөглөх</h2><span className="text-sm font-bold tabular-nums">{profileFields.length - missing.length} / {profileFields.length}</span></div>
+            <progress className="management-progress my-2 h-1.5 w-full" value={profileFields.length - missing.length} max={profileFields.length} aria-label="Профайл бөглөлт" />
+            <p className="text-xs text-stone-600">{missing.map(field => field.label).join(" · ")}</p>
+          </Link>}
+          <PushOptInCard />
+        </>
+      )}
+      {section === "reviews" && <ReviewTab manage shop={{ id: currentShop.id, name: currentShop.name, ownerId: currentShop.ownerId,
+        reviews: currentShop.reviewCount ?? 0, rating: currentShop.avgRating ?? 0 }} />}
+      {section === "orders" && <div key={search.toString()}>
         {/* Захиалга (Orders) tab — category-specific renderers */}
-        {!isEditingProfile && activeTab === "Захиалга" && currentShop.category === "cargo" && (
+        {currentShop.category === "cargo" && (
           <CargoOrdersList shopId={currentShop.id} />
         )}
-        {!isEditingProfile && activeTab === "Захиалга" &&
-          (currentShop.category === "restaurant" || currentShop.category === "food") && (
-            <RestaurantOrdersList shopId={currentShop.id} category={currentShop.category} />
-          )}
-        {!isEditingProfile && activeTab === "Захиалга" && currentShop.category === "hospital" && (
+        {(currentShop.category === "restaurant" || currentShop.category === "food") && (
+          <RestaurantOrdersList shopId={currentShop.id} category={currentShop.category} />
+        )}
+        {currentShop.category === "hospital" && (
           <HospitalAppointmentsList shopId={currentShop.id} />
         )}
-        {!isEditingProfile && activeTab === "Захиалга" && currentShop.category === "beauty" && (
+        {currentShop.category === "beauty" && (
           <BeautyAppointmentsList shopId={currentShop.id} />
         )}
-        {!isEditingProfile && activeTab === "Захиалга" && currentShop.category === "meat" && (
+        {currentShop.category === "meat" && (
           <MeatOrdersList shopId={currentShop.id} />
         )}
-        {!isEditingProfile && activeTab === "Захиалга" && currentShop.category === "travel" && (
+        {currentShop.category === "travel" && (
           <TravelBookingsList shopId={currentShop.id} />
         )}
 
-        {/* Бүтээгдэхүүн tab — only reachable for categories with no
-            dedicated admin route (currently "other"). Without this
-            branch the tab rendered nothing at all, leaving the owner
-            staring at an empty grey screen. */}
-        {!isEditingProfile && activeTab === "Бүтээгдэхүүн" && (
-          <GenericCatalogPanel
-            productLabel={shopCategoryInfo.productLabel}
-            onOpenNotices={() => router.push("/biz/notices")}
-            onOpenChat={() => { setIsEditingProfile(false); setActiveTab("Чат"); }}
-          />
-        )}
-
-        {/* Categories without a dedicated orders renderer (car / other) — show empty state */}
-        {!isEditingProfile && activeTab === "Захиалга" &&
-          !CATEGORY_HAS_DEDICATED_ORDERS_UI.includes(currentShop.category) && (
-            <div className="bg-gray-50 mt-2 min-h-screen px-5 py-12">
-              <div className="bg-white rounded-2xl p-8 text-center shadow-sm">
-                <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-3 text-gray-400">
-                  <ShoppingBag className="w-5 h-5" />
-                </div>
-                <p className="text-sm text-gray-500">Захиалга байхгүй байна</p>
-                <p className="text-[11px] text-gray-400 mt-1">
-                  Хэрэглэгчид таны бараа худалдаж авсны дараа энд гарч ирнэ
-                </p>
-              </div>
-            </div>
-        )}
-
-
-        {/* Чат tab — list of customer threads for this shop */}
-        {!isEditingProfile && activeTab === "Чат" && (
-          <BizChatThreadList shopId={currentShop.id} />
-        )}
-      </div>
-
-      {/* Close the desktop right-pane wrapper opened above. */}
-        </div>
-      </div>
-
-      {/* Admin Bottom Nav — mobile only. The PC sidebar provides the
-          same navigation at lg+. */}
-      <div className="lg:hidden fixed bottom-0 w-full max-w-[480px] bg-white border-t border-gray-200 pb-safe z-50">
-        <div className="flex justify-between items-center h-[65px] px-1 overflow-x-auto hide-scroll">
-          <button 
-            onClick={() => { setIsEditingProfile(false); setActiveTab("Нүүр"); }}
-            className={`flex flex-col items-center justify-center min-w-[55px] h-full gap-1 transition-colors ${activeTab === 'Нүүр' && !isEditingProfile ? 'text-gray-900' : 'text-gray-400 hover:text-gray-900'}`}
-          >
-            <Home size={21} strokeWidth={activeTab === 'Нүүр' && !isEditingProfile ? 2.5 : 2} />
-            <span className={`text-[9px] leading-tight text-center ${activeTab === 'Нүүр' && !isEditingProfile ? 'font-bold' : 'font-medium'}`}>Нүүр</span>
-          </button>
-          
-          <button 
-            onClick={() => { setIsEditingProfile(false); setActiveTab("Чат"); }}
-            className={`flex flex-col items-center justify-center min-w-[55px] h-full gap-1 transition-colors ${activeTab === 'Чат' && !isEditingProfile ? 'text-gray-900' : 'text-gray-400 hover:text-gray-900'}`}
-          >
-            <MessageCircle size={21} strokeWidth={activeTab === 'Чат' && !isEditingProfile ? 2.5 : 2} />
-            <span className={`text-[9px] leading-tight text-center ${activeTab === 'Чат' && !isEditingProfile ? 'font-bold' : 'font-medium'}`}>Чат</span>
-          </button>
-          
-          <button
-            onClick={() => { setIsEditingProfile(false); setActiveTab("Захиалга"); }}
-            className={`relative flex flex-col items-center justify-center min-w-[55px] h-full gap-1 transition-colors ${activeTab === 'Захиалга' && !isEditingProfile ? 'text-gray-900' : 'text-gray-400 hover:text-gray-900'}`}
-          >
-            <span className="relative">
-              <ShoppingBag size={21} strokeWidth={activeTab === 'Захиалга' && !isEditingProfile ? 2.5 : 2} />
-              {pendingOrderCount > 0 && (
-                <span
-                  className="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center border-2 border-white"
-                  aria-label={`${pendingOrderCount} шинэ захиалга`}
-                >
-                  {pendingOrderCount > 9 ? "9+" : pendingOrderCount}
-                </span>
-              )}
-            </span>
-            <span className={`text-[9px] leading-tight text-center ${activeTab === 'Захиалга' && !isEditingProfile ? 'font-bold' : 'font-medium'}`}>Захиалга</span>
-          </button>
-          
-          <button
-            onClick={() => {
-              setIsEditingProfile(false);
-              if (shopCategoryInfo.adminRoute) {
-                router.push(shopCategoryInfo.adminRoute);
-              } else {
-                setActiveTab("Бүтээгдэхүүн");
-              }
-            }}
-            className={`flex flex-col items-center justify-center min-w-[65px] h-full gap-1 px-0.5 transition-colors ${activeTab === 'Бүтээгдэхүүн' && !isEditingProfile ? 'text-gray-900' : 'text-gray-400 hover:text-gray-900'}`}
-          >
-            <PlusSquare size={21} strokeWidth={activeTab === 'Бүтээгдэхүүн' && !isEditingProfile ? 2.5 : 2} />
-            <span className={`text-[9px] leading-[1.1] text-center ${activeTab === 'Бүтээгдэхүүн' && !isEditingProfile ? 'font-bold' : 'font-medium'}`}>{shopCategoryInfo.productLabel}<br/>оруулах</span>
-          </button>
-          
-          <button
-            onClick={() => {
-              setIsEditingProfile(false);
-              router.push("/biz/notices");
-            }}
-            className="flex flex-col items-center justify-center min-w-[60px] h-full gap-1 px-0.5 transition-colors text-gray-400 hover:text-gray-900"
-          >
-            <Edit3 size={21} strokeWidth={2} />
-            <span className="text-[9px] leading-[1.1] text-center font-medium">Мэдээ<br/>удирдах</span>
-          </button>
-
-          <button 
-            onClick={() => { setIsEditingProfile(true); setActiveTab('Нүүр'); }}
-            className={`flex flex-col items-center justify-center min-w-[50px] h-full gap-1 transition-colors ${isEditingProfile ? 'text-gray-900' : 'text-gray-400 hover:text-gray-900'}`}
-          >
-            <Settings size={21} strokeWidth={isEditingProfile ? 2.5 : 2} />
-            <span className={`text-[9px] leading-tight text-center ${isEditingProfile ? 'font-bold' : 'font-medium'}`}>Засах</span>
-          </button>
-        </div>
-      </div>
-
+      </div>}
+      {section === "chat" && <BizChatThreadList shopId={currentShop.id} />}
     </div>
-  );
-}
-
-/**
- * Desktop sidebar for /biz. Mirrors the mobile bottom-nav buttons +
- * adds richer header content (logo, shop card with category badge +
- * open/closed toggle) that there's no room for on a 480px-wide phone
- * layout. Hidden under lg.
- */
-function BizSidebar({
-  currentShop,
-  shopCategoryInfo,
-  activeTab,
-  isEditingProfile,
-  pendingOrderCount,
-  onSelectTab,
-  onEditProfile,
-  onProductsClick,
-  onNoticesClick,
-  onToggleOpen,
-}: {
-  currentShop: Shop;
-  shopCategoryInfo: { label: string; productLabel: string; adminRoute?: string };
-  activeTab: string;
-  isEditingProfile: boolean;
-  pendingOrderCount: number;
-  onSelectTab: (tab: string) => void;
-  onEditProfile: () => void;
-  onProductsClick: () => void;
-  onNoticesClick: () => void;
-  onToggleOpen: () => void;
-}) {
-  const cover = currentShop.images?.[0];
-  const NavItem = ({
-    icon: Icon,
-    label,
-    active,
-    badge,
-    onClick,
-  }: {
-    icon: React.ElementType;
-    label: string;
-    active: boolean;
-    badge?: number;
-    onClick: () => void;
-  }) => (
-    <button
-      onClick={onClick}
-      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors ${
-        active ? "bg-primary/10 text-primary" : "text-gray-600 hover:bg-gray-50"
-      }`}
-    >
-      <span className="relative">
-        <Icon className="w-4 h-4" />
-        {badge && badge > 0 && (
-          <span className="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center border-2 border-white">
-            {badge > 9 ? "9+" : badge}
-          </span>
-        )}
-      </span>
-      {label}
-    </button>
-  );
-  return (
-    <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-white border-r border-gray-200">
-      {/* Logo */}
-      <div className="px-6 py-5 border-b border-gray-100">
-        <Link href="/" className="flex items-center gap-2 text-gray-900">
-          <div className="w-8 h-8 rounded-lg bg-primary text-white flex items-center justify-center font-black text-sm">
-            M
-          </div>
-          <span className="font-black text-lg tracking-tight">mongpass</span>
-        </Link>
-        <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mt-3">
-          Бизнес удирдлага
-        </p>
-      </div>
-
-      {/* Shop card — cover + name + category + status pill. */}
-      <div className="px-4 py-4 border-b border-gray-100">
-        <div className="flex items-center gap-3 mb-3">
-          <div className="w-12 h-12 rounded-xl bg-gray-100 overflow-hidden shrink-0 flex items-center justify-center text-gray-400 font-bold">
-            {cover ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={r2Url(cover)} alt="" className="w-full h-full object-cover" />
-            ) : (
-              currentShop.name.slice(0, 1).toUpperCase()
-            )}
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="font-bold text-sm text-gray-900 truncate">{currentShop.name}</p>
-            <p className="text-[11px] text-gray-500">{shopCategoryInfo.label}</p>
-          </div>
-        </div>
-        <button
-          onClick={onToggleOpen}
-          className={`w-full flex items-center justify-center gap-1.5 text-[11px] font-bold px-2.5 py-2 rounded-lg border transition-colors ${
-            isShopOpen(currentShop)
-              ? "bg-green-50 text-green-700 border-green-200"
-              : "bg-red-50 text-red-700 border-red-200"
-          }`}
-        >
-          <span
-            className={`w-2 h-2 rounded-full ${
-              isShopOpen(currentShop) ? "bg-green-500" : "bg-red-500"
-            }`}
-          />
-          {isShopOpen(currentShop) ? "Нээлттэй" : "Хаалттай"}
-        </button>
-      </div>
-
-      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-        <NavItem
-          icon={Home}
-          label="Нүүр"
-          active={!isEditingProfile && activeTab === "Нүүр"}
-          onClick={() => onSelectTab("Нүүр")}
-        />
-        <NavItem
-          icon={MessageCircle}
-          label="Чат"
-          active={!isEditingProfile && activeTab === "Чат"}
-          onClick={() => onSelectTab("Чат")}
-        />
-        <NavItem
-          icon={ShoppingBag}
-          label="Захиалга"
-          active={!isEditingProfile && activeTab === "Захиалга"}
-          badge={pendingOrderCount}
-          onClick={() => onSelectTab("Захиалга")}
-        />
-        <NavItem
-          icon={PlusSquare}
-          label={`${shopCategoryInfo.productLabel} оруулах`}
-          active={!isEditingProfile && activeTab === "Бүтээгдэхүүн"}
-          onClick={onProductsClick}
-        />
-        <NavItem
-          icon={Edit3}
-          label="Мэдээ удирдах"
-          active={false}
-          onClick={onNoticesClick}
-        />
-      </nav>
-
-      <div className="border-t border-gray-100 p-3">
-        <NavItem
-          icon={Settings}
-          label="Дэлгүүр засах"
-          active={isEditingProfile}
-          onClick={onEditProfile}
-        />
-      </div>
-    </aside>
   );
 }
 
@@ -986,90 +525,73 @@ function PushOptInCard() {
   );
 }
 
-/**
- * Fallback for shop categories that have no structured catalog yet
- * (today only "Бусад"). Rather than a blank screen, explain how the
- * category actually operates — notices for what you offer, chat to
- * close the deal — and link straight to both.
- */
-function GenericCatalogPanel({
-  productLabel,
-  onOpenNotices,
-  onOpenChat,
-}: {
-  productLabel: string;
-  onOpenNotices: () => void;
-  onOpenChat: () => void;
-}) {
-  return (
-    <div className="bg-gray-50 mt-2 min-h-screen px-4 py-6">
-      <div className="bg-white rounded-2xl shadow-sm p-6">
-        <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mb-4 text-gray-500">
-          <PlusSquare className="w-5 h-5" />
-        </div>
-        <h3 className="font-bold text-gray-900 text-[16px] mb-2">
-          {productLabel} жагсаалт удахгүй
-        </h3>
-        <p className="text-[13px] text-gray-600 leading-relaxed mb-5">
-          Таны ангилалд бүтээгдэхүүний бүтэцтэй жагсаалт хараахан
-          нэмэгдээгүй байна. Одоогоор санал болгож буй зүйлээ{" "}
-          <b>Мэдээ</b> хэсэгт бичиж, үйлчлүүлэгчтэй <b>Чат</b>-аар
-          тохирох боломжтой.
-        </p>
-        <div className="flex flex-col gap-2">
-          <button
-            onClick={onOpenNotices}
-            className="w-full bg-gray-900 text-white font-bold py-3 rounded-xl text-[14px] active:scale-[0.98] transition-transform"
-          >
-            Мэдээ бичих →
-          </button>
-          <button
-            onClick={onOpenChat}
-            className="w-full bg-gray-100 text-gray-700 font-bold py-3 rounded-xl text-[14px] active:scale-[0.98] transition-transform"
-          >
-            Чат руу очих
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+function useShopOrders<T extends Order>(shopId: string) {
+  const params = useSearchParams();
+  const router = useRouter();
+  const status = params.get("status");
+  const filter = status && Object.prototype.hasOwnProperty.call(ORDER_STATUS_LABEL, status) ? status as OrderStatus : "all";
+  const cursor = params.get("cursor");
+  const [visible, setVisible] = useState<T[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState(false);
+  const sequence = useRef(0);
+  const { refreshPending } = useBizWorkspace();
+
+  async function refresh() {
+    const request = ++sequence.current;
+    try {
+      const page = await fetchOrdersPage({ shopId, status: filter === "all" ? undefined : filter, limit: 25, cursor });
+      if (request !== sequence.current) return;
+      if (!page) throw new Error("Orders unavailable");
+      setVisible(page.orders as T[]);
+      setNextCursor(page.nextCursor);
+      setError(false);
+      setLoaded(true);
+    } catch {
+      if (request === sequence.current) setError(true);
+    }
+  }
+  usePolling(refresh, 15000);
+
+  function pageHref(selected: OrderStatus | "all", after?: string) {
+    const search = new URLSearchParams({ tab: "orders" });
+    if (selected !== "all") search.set("status", selected);
+    if (after) search.set("cursor", after);
+    return `/biz?${search}`;
+  }
+
+  async function changeStatus(id: string, next: OrderStatus) {
+    try {
+      await updateOrderStatus(id, next);
+      await Promise.all([refresh(), refreshPending()]);
+    } catch {
+      alert("Төлвийг солих үед алдаа гарлаа. Дахин оролдоно уу.");
+    }
+  }
+
+  const navigation = <div className="mx-4 flex items-center justify-between gap-3 text-sm font-semibold">
+    {cursor && <Link href={pageHref(filter)}>← Эхний хуудас</Link>}
+    {nextCursor && <Link href={pageHref(filter, nextCursor)} className="ml-auto">Дараах →</Link>}
+  </div>;
+  const message = error ? <p role="alert" className="p-4 text-red-700">Захиалга уншиж чадсангүй. <button className="underline" onClick={refresh}>Дахин оролдох</button></p>
+    : !loaded ? <p role="status" className="p-4 text-sm">Уншиж байна…</p> : null;
+  return { visible, filter, setFilter: (next: OrderStatus | "all") => router.replace(pageHref(next), { scroll: false }), changeStatus, navigation, message } as const;
 }
 
 function CargoOrdersList({ shopId }: { shopId: string }) {
-  const [orders, setOrders] = useState<CargoOrder[]>([]);
-  const [filter, setFilter] = useState<OrderStatus | "all">("all");
-
-  async function refresh() {
-    const list = await loadOrdersByShop("cargo", shopId);
-    setOrders(list as CargoOrder[]);
-  }
-
-  useEffect(() => {
-    refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shopId]);
-
-  async function changeStatus(orderId: string, status: OrderStatus) {
-    try {
-      await updateOrderStatus(orderId, status);
-    } catch (err) {
-      console.error(err);
-      alert("Төлвийг солих үед алдаа гарлаа. Дахин оролдоно уу.");
-    }
-    await refresh();
-  }
-
-  const visible = filter === "all" ? orders : orders.filter((o) => o.status === filter);
+  const { visible, filter, setFilter, changeStatus, navigation, message } = useShopOrders<CargoOrder>(shopId);
 
   return (
-    <div className="bg-gray-50 mt-2 min-h-screen">
+    <div className="rounded-2xl border border-stone-200 bg-white py-2">
       <div className="bg-white p-5 border-y border-gray-100">
         <h3 className="font-bold text-gray-900 text-[16px] mb-3">Карго захиалгууд</h3>
         <StatusFilter category="cargo" filter={filter} setFilter={setFilter} />
       </div>
 
-      <div className="px-4 py-4 space-y-3 pb-24">
-        {visible.length === 0 && (
+      <div className="px-4 py-4 space-y-3">
+        {message}
+        {!message && visible.length === 0 && (
           <p className="text-center text-gray-400 text-sm py-12">Захиалга байхгүй байна</p>
         )}
         {visible.map((order) => {
@@ -1136,6 +658,7 @@ function CargoOrdersList({ shopId }: { shopId: string }) {
           );
         })}
       </div>
+      {navigation}
     </div>
   );
 }
@@ -1216,40 +739,18 @@ function fmtDateTime(iso: string): string {
 }
 
 function RestaurantOrdersList({ shopId, category }: { shopId: string; category: "restaurant" | "food" }) {
-  const [orders, setOrders] = useState<RestaurantOrder[]>([]);
-  const [filter, setFilter] = useState<OrderStatus | "all">("all");
-
-  async function refresh() {
-    const list = await loadOrdersByShop(category, shopId);
-    setOrders(list as RestaurantOrder[]);
-  }
-
-  useEffect(() => {
-    refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shopId, category]);
-
-  async function changeStatus(id: string, status: OrderStatus) {
-    try {
-      await updateOrderStatus(id, status);
-    } catch (err) {
-      console.error(err);
-      alert("Төлвийг солих үед алдаа гарлаа. Дахин оролдоно уу.");
-    }
-    await refresh();
-  }
-
-  const visible = filter === "all" ? orders : orders.filter((o) => o.status === filter);
+  const { visible, filter, setFilter, changeStatus, navigation, message } = useShopOrders<RestaurantOrder>(shopId);
 
   return (
-    <div className="bg-gray-50 mt-2 min-h-screen">
+    <div className="rounded-2xl border border-stone-200 bg-white py-2">
       <div className="bg-white p-5 border-y border-gray-100">
         <h3 className="font-bold text-gray-900 text-[16px] mb-3">Хоолны захиалгууд</h3>
-        <StatusFilter category="restaurant" filter={filter} setFilter={setFilter} />
+        <StatusFilter category={category} filter={filter} setFilter={setFilter} />
       </div>
 
-      <div className="px-4 py-4 space-y-3 pb-24">
-        {visible.length === 0 && (
+      <div className="px-4 py-4 space-y-3">
+        {message}
+        {!message && visible.length === 0 && (
           <p className="text-center text-gray-400 text-sm py-12">Захиалга байхгүй байна</p>
         )}
         {visible.map((order) => (
@@ -1282,10 +783,11 @@ function RestaurantOrdersList({ shopId, category }: { shopId: string; category: 
               </p>
               {order.notes && <p className="text-orange-600 mt-1">💬 {order.notes}</p>}
             </div>
-            <StatusSelect category="restaurant" status={order.status} onChange={(s) => changeStatus(order.id, s)} />
+            <StatusSelect category={category} status={order.status} onChange={(s) => changeStatus(order.id, s)} />
           </div>
         ))}
       </div>
+      {navigation}
     </div>
   );
 }
@@ -1296,40 +798,18 @@ function RestaurantOrdersList({ shopId, category }: { shopId: string; category: 
  * "Хүлээн авсан" status here means the deposit has been confirmed.
  */
 function MeatOrdersList({ shopId }: { shopId: string }) {
-  const [orders, setOrders] = useState<MeatOrder[]>([]);
-  const [filter, setFilter] = useState<OrderStatus | "all">("all");
-
-  async function refresh() {
-    const list = await loadOrdersByShop("meat", shopId);
-    setOrders(list as MeatOrder[]);
-  }
-
-  useEffect(() => {
-    refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shopId]);
-
-  async function changeStatus(id: string, status: OrderStatus) {
-    try {
-      await updateOrderStatus(id, status);
-    } catch (err) {
-      console.error(err);
-      alert("Төлвийг солих үед алдаа гарлаа. Дахин оролдоно уу.");
-    }
-    await refresh();
-  }
-
-  const visible = filter === "all" ? orders : orders.filter((o) => o.status === filter);
+  const { visible, filter, setFilter, changeStatus, navigation, message } = useShopOrders<MeatOrder>(shopId);
 
   return (
-    <div className="bg-gray-50 mt-2 min-h-screen">
+    <div className="rounded-2xl border border-stone-200 bg-white py-2">
       <div className="bg-white p-5 border-y border-gray-100">
         <h3 className="font-bold text-gray-900 text-[16px] mb-3">Махны захиалгууд</h3>
         <StatusFilter category="meat" filter={filter} setFilter={setFilter} />
       </div>
 
-      <div className="px-4 py-4 space-y-3 pb-24">
-        {visible.length === 0 && (
+      <div className="px-4 py-4 space-y-3">
+        {message}
+        {!message && visible.length === 0 && (
           <p className="text-center text-gray-400 text-sm py-12">Захиалга байхгүй байна</p>
         )}
         {visible.map((order) => (
@@ -1376,6 +856,7 @@ function MeatOrdersList({ shopId }: { shopId: string }) {
           </div>
         ))}
       </div>
+      {navigation}
     </div>
   );
 }
@@ -1387,40 +868,18 @@ function MeatOrdersList({ shopId }: { shopId: string }) {
  * compact.
  */
 function TravelBookingsList({ shopId }: { shopId: string }) {
-  const [bookings, setBookings] = useState<TravelBooking[]>([]);
-  const [filter, setFilter] = useState<OrderStatus | "all">("all");
-
-  async function refresh() {
-    const list = await loadOrdersByShop("travel", shopId);
-    setBookings(list as TravelBooking[]);
-  }
-
-  useEffect(() => {
-    refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shopId]);
-
-  async function changeStatus(id: string, status: OrderStatus) {
-    try {
-      await updateOrderStatus(id, status);
-    } catch (err) {
-      console.error(err);
-      alert("Төлвийг солих үед алдаа гарлаа. Дахин оролдоно уу.");
-    }
-    await refresh();
-  }
-
-  const visible = filter === "all" ? bookings : bookings.filter((o) => o.status === filter);
+  const { visible, filter, setFilter, changeStatus, navigation, message } = useShopOrders<TravelBooking>(shopId);
 
   return (
-    <div className="bg-gray-50 mt-2 min-h-screen">
+    <div className="rounded-2xl border border-stone-200 bg-white py-2">
       <div className="bg-white p-5 border-y border-gray-100">
         <h3 className="font-bold text-gray-900 text-[16px] mb-3">Аяллын захиалгууд</h3>
         <StatusFilter category="travel" filter={filter} setFilter={setFilter} />
       </div>
 
-      <div className="px-4 py-4 space-y-3 pb-24">
-        {visible.length === 0 && (
+      <div className="px-4 py-4 space-y-3">
+        {message}
+        {!message && visible.length === 0 && (
           <p className="text-center text-gray-400 text-sm py-12">Захиалга байхгүй байна</p>
         )}
         {visible.map((order) => {
@@ -1460,44 +919,23 @@ function TravelBookingsList({ shopId }: { shopId: string }) {
           );
         })}
       </div>
+      {navigation}
     </div>
   );
 }
 
 function HospitalAppointmentsList({ shopId }: { shopId: string }) {
-  const [items, setItems] = useState<HospitalAppointment[]>([]);
-  const [filter, setFilter] = useState<OrderStatus | "all">("all");
-
-  async function refresh() {
-    const list = await loadOrdersByShop("hospital", shopId);
-    setItems(list as HospitalAppointment[]);
-  }
-
-  useEffect(() => {
-    refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shopId]);
-
-  async function changeStatus(id: string, status: OrderStatus) {
-    try {
-      await updateOrderStatus(id, status);
-    } catch (err) {
-      console.error(err);
-      alert("Төлвийг солих үед алдаа гарлаа. Дахин оролдоно уу.");
-    }
-    await refresh();
-  }
-
-  const visible = filter === "all" ? items : items.filter((o) => o.status === filter);
+  const { visible, filter, setFilter, changeStatus, navigation, message } = useShopOrders<HospitalAppointment>(shopId);
 
   return (
-    <div className="bg-gray-50 mt-2 min-h-screen">
+    <div className="rounded-2xl border border-stone-200 bg-white py-2">
       <div className="bg-white p-5 border-y border-gray-100">
         <h3 className="font-bold text-gray-900 text-[16px] mb-3">Цаг захиалгууд</h3>
         <StatusFilter category="hospital" filter={filter} setFilter={setFilter} />
       </div>
-      <div className="px-4 py-4 space-y-3 pb-24">
-        {visible.length === 0 && (
+      <div className="px-4 py-4 space-y-3">
+        {message}
+        {!message && visible.length === 0 && (
           <p className="text-center text-gray-400 text-sm py-12">Захиалга байхгүй байна</p>
         )}
         {visible.map((a) => (
@@ -1525,44 +963,23 @@ function HospitalAppointmentsList({ shopId }: { shopId: string }) {
           </div>
         ))}
       </div>
+      {navigation}
     </div>
   );
 }
 
 function BeautyAppointmentsList({ shopId }: { shopId: string }) {
-  const [items, setItems] = useState<BeautyAppointment[]>([]);
-  const [filter, setFilter] = useState<OrderStatus | "all">("all");
-
-  async function refresh() {
-    const list = await loadOrdersByShop("beauty", shopId);
-    setItems(list as BeautyAppointment[]);
-  }
-
-  useEffect(() => {
-    refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shopId]);
-
-  async function changeStatus(id: string, status: OrderStatus) {
-    try {
-      await updateOrderStatus(id, status);
-    } catch (err) {
-      console.error(err);
-      alert("Төлвийг солих үед алдаа гарлаа. Дахин оролдоно уу.");
-    }
-    await refresh();
-  }
-
-  const visible = filter === "all" ? items : items.filter((o) => o.status === filter);
+  const { visible, filter, setFilter, changeStatus, navigation, message } = useShopOrders<BeautyAppointment>(shopId);
 
   return (
-    <div className="bg-gray-50 mt-2 min-h-screen">
+    <div className="rounded-2xl border border-stone-200 bg-white py-2">
       <div className="bg-white p-5 border-y border-gray-100">
         <h3 className="font-bold text-gray-900 text-[16px] mb-3">Гоо сайхны захиалгууд</h3>
         <StatusFilter category="beauty" filter={filter} setFilter={setFilter} />
       </div>
-      <div className="px-4 py-4 space-y-3 pb-24">
-        {visible.length === 0 && (
+      <div className="px-4 py-4 space-y-3">
+        {message}
+        {!message && visible.length === 0 && (
           <p className="text-center text-gray-400 text-sm py-12">Захиалга байхгүй байна</p>
         )}
         {visible.map((a) => (
@@ -1594,6 +1011,7 @@ function BeautyAppointmentsList({ shopId }: { shopId: string }) {
           </div>
         ))}
       </div>
+      {navigation}
     </div>
   );
 }

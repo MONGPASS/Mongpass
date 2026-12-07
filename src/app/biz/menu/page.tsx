@@ -1,8 +1,6 @@
 'use client';
 
-import { ArrowLeft, Plus, Edit2, Trash2, Save, X } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Plus, Edit2, Trash2, Save, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   MenuItem,
@@ -12,11 +10,10 @@ import {
   deleteMenuItem,
   groupItems,
 } from "@/lib/menuStore";
-import { findShopByOwner } from "@/lib/shopStore";
-import { getCurrentUser } from "@/lib/userStore";
+import { useBizWorkspace } from "@/components/biz/BizWorkspace";
 
 export default function RestaurantMenuAdminPage() {
-  const router = useRouter();
+  const { shop } = useBizWorkspace();
   const [shopId, setShopId] = useState<string | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [items, setItems] = useState<MenuItem[]>([]);
@@ -34,28 +31,12 @@ export default function RestaurantMenuAdminPage() {
   useEffect(() => {
     let active = true;
     (async () => {
-      const user = await getCurrentUser();
-      if (!active) return;
-      if (!user) {
-        router.replace("/login?redirect=/biz/menu");
-        return;
-      }
-      const shop = await findShopByOwner(user.id);
-      if (!active) return;
-      if (!shop) {
-        router.replace("/biz/register");
-        return;
-      }
-      if (shop.category !== "restaurant" && shop.category !== "food") {
-        router.replace("/biz");
-        return;
-      }
       setShopId(shop.id);
       setItems(await loadMenuItems(shop.id));
       if (active) setAuthChecked(true);
     })();
     return () => { active = false; };
-  }, [router]);
+  }, [shop]);
 
   function flash() {
     setSavedFlash(true);
@@ -119,20 +100,10 @@ export default function RestaurantMenuAdminPage() {
   const showForm = isAdding || editingId !== null;
 
   return (
-    <main className="w-full min-h-screen bg-gray-50 pb-24">
-      <header className="sticky top-0 z-30 bg-white border-b border-gray-200">
-        <div className="flex items-center h-14 px-4 gap-3">
-          <Link href="/biz" className="p-2 -ml-2 hover:bg-gray-100 rounded-full">
-            <ArrowLeft className="w-5 h-5" />
-          </Link>
-          <h1 className="font-bold text-base flex-1">Цэс удирдах</h1>
-          {savedFlash && (
-            <span className="text-xs text-green-600 font-semibold">Хадгалагдлаа</span>
-          )}
-        </div>
-      </header>
+    <main className="mx-auto w-full max-w-4xl pb-12">
+      {savedFlash && <p role="status" className="mb-3 rounded-lg bg-green-50 px-4 py-2 text-sm font-semibold text-green-800">Хадгалагдлаа</p>}
 
-      <div className="px-4 pt-4">
+      <div className="pt-2">
         <div className="bg-white rounded-2xl p-4 mb-4 shadow-sm">
           <p className="text-xs text-gray-500 leading-relaxed">
             Энд нэмсэн цэс нь зөвхөн таны дэлгүүрийн хуудсан дээр харагдана.
@@ -202,7 +173,7 @@ export default function RestaurantMenuAdminPage() {
         )}
       </div>
 
-      <div className="px-4 mt-6">
+      <div className="mt-6">
         {grouped.length === 0 && (
           <p className="text-center text-gray-400 text-sm py-12">Цэс хоосон байна</p>
         )}

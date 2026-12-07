@@ -50,8 +50,10 @@ export interface ReviewsPage {
 export async function loadReviewsPage(
   shopId: string,
   cursor?: string | null,
+  reviewId?: string | null,
 ): Promise<ReviewsPage> {
   const params = new URLSearchParams({ shopId });
+  if (reviewId) params.set("reviewId", reviewId);
   if (cursor) params.set("cursor", cursor);
   const data = await getJson<ReviewsPage>(`/api/reviews?${params}`);
   return { reviews: data?.reviews ?? [], nextCursor: data?.nextCursor ?? null };

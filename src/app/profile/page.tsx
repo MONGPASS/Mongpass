@@ -105,18 +105,17 @@ export default function ProfilePage() {
             </div>
             <ChevronRight size={20} className="text-gray-400" />
           </Link>
-        ) : user ? (
+        ) : (
           <Link href="/biz/register" className="flex items-center justify-between p-5 active:bg-gray-50 transition-colors">
             <div className="flex items-center gap-3 text-gray-900">
               <UserPlus size={22} className="text-primary" />
-              <span className="font-bold text-[15px]">Бизнес бүртгүүлэх</span>
+              <div>
+                <p className="font-bold text-[15px]">Бизнесээ бүртгүүлэх</p>
+                <p className="text-xs text-gray-600">{user ? "Дэлгүүрийн мэдээллээ оруулна уу." : "Google бүртгэлээрээ нэвтрээд эхлээрэй."}</p>
+              </div>
             </div>
             <ChevronRight size={20} className="text-gray-400" />
           </Link>
-        ) : (
-          <div className="p-5 text-[13px] text-gray-400 text-center">
-            Нэвтэрсний дараа дэлгүүр бүртгэх боломжтой
-          </div>
         )}
         <Link href="#" className="flex items-center justify-between p-5 border-t border-gray-50 active:bg-gray-50 transition-colors">
           <div className="flex items-center gap-3 text-gray-900">

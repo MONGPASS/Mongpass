@@ -52,7 +52,7 @@ async function authoriseThread(
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: { threadId: string } },
 ): Promise<Response> {
   const { db, user } = await getServerContext();
@@ -71,28 +71,33 @@ export async function GET(
   // write. With the guard, an idle thread polls as a pure read.
   const readColumn =
     auth.side === "user" ? "user_last_read_at" : "shop_last_read_at";
-  const now = new Date().toISOString();
+  const after = new URL(request.url).searchParams.get("after");
+  const afterClause = after
+    ? "AND rowid > (SELECT rowid FROM chat_messages WHERE thread_id = ? AND id = ?)"
+    : "";
 
   const [, msgs] = await db.batch([
     db
       .prepare(
-        `UPDATE chat_threads SET ${readColumn} = ?
+        `UPDATE chat_threads SET ${readColumn} = last_message_at
           WHERE id = ?
             AND (${readColumn} IS NULL OR ${readColumn} < last_message_at)`,
       )
-      .bind(now, params.threadId),
+      .bind(params.threadId),
     db
       .prepare(
         `SELECT id, thread_id, sender, text, created_at
-           FROM chat_messages WHERE thread_id = ?
-           ORDER BY created_at ASC, rowid ASC
-           LIMIT 1000`,
+           FROM chat_messages WHERE thread_id = ? ${afterClause}
+           ORDER BY rowid ASC
+           LIMIT 1001`,
       )
-      .bind(params.threadId),
+      .bind(...(after ? [params.threadId, params.threadId, after] : [params.threadId])),
   ]);
 
+  const rows = (msgs.results ?? []) as MessageRow[];
   return Response.json({
-    messages: ((msgs.results as MessageRow[] | undefined) ?? []).map((m) => ({
+    hasMore: rows.length > 1000,
+    messages: rows.slice(0, 1000).map((m) => ({
       id: m.id,
       threadId: m.thread_id,
       from: m.sender,

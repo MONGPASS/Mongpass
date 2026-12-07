@@ -1,8 +1,6 @@
 'use client';
 
-import { ArrowLeft, Camera, Edit2, Plus, Save, Trash2, X } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Camera, Edit2, Plus, Save, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   MeatProduct,
@@ -12,8 +10,8 @@ import {
   updateMeatProduct,
   deleteMeatProduct,
 } from "@/lib/meatProductStore";
-import { Shop, findShopByOwner, updateShop } from "@/lib/shopStore";
-import { getCurrentUser } from "@/lib/userStore";
+import { Shop, updateShop } from "@/lib/shopStore";
+import { useBizWorkspace } from "@/components/biz/BizWorkspace";
 import { r2Url, uploadImage } from "@/lib/images/upload";
 
 const empty: Omit<MeatProduct, "id"> = {
@@ -26,7 +24,7 @@ const empty: Omit<MeatProduct, "id"> = {
 };
 
 export default function MeatAdminPage() {
-  const router = useRouter();
+  const { shop } = useBizWorkspace();
   const [shopId, setShopId] = useState<string | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [products, setProducts] = useState<MeatProduct[]>([]);
@@ -49,22 +47,6 @@ export default function MeatAdminPage() {
   useEffect(() => {
     let active = true;
     (async () => {
-      const user = await getCurrentUser();
-      if (!active) return;
-      if (!user) {
-        router.replace("/login?redirect=/biz/meat");
-        return;
-      }
-      const shop = await findShopByOwner(user.id);
-      if (!active) return;
-      if (!shop) {
-        router.replace("/biz/register");
-        return;
-      }
-      if (shop.category !== "meat") {
-        router.replace("/biz");
-        return;
-      }
       setShopId(shop.id);
       setBankAccount(shop.bankAccount ?? "");
       setDeliveryFee(
@@ -74,7 +56,7 @@ export default function MeatAdminPage() {
       if (active) setAuthChecked(true);
     })();
     return () => { active = false; };
-  }, [router]);
+  }, [shop]);
 
   async function savePayment() {
     if (!shopId || paymentBusy) return;
@@ -212,18 +194,10 @@ export default function MeatAdminPage() {
   const showForm = isAdding || editingId !== null;
 
   return (
-    <main className="w-full min-h-screen bg-gray-50 pb-24">
-      <header className="sticky top-0 z-30 bg-white border-b border-gray-200">
-        <div className="flex items-center h-14 px-4 gap-3">
-          <Link href="/biz" className="p-2 -ml-2 hover:bg-gray-100 rounded-full">
-            <ArrowLeft className="w-5 h-5" />
-          </Link>
-          <h1 className="font-bold text-base flex-1">Бараа удирдах</h1>
-          {savedFlash && <span className="text-xs text-green-600 font-semibold">Хадгалагдлаа</span>}
-        </div>
-      </header>
+    <main className="mx-auto w-full max-w-4xl pb-12">
+      {savedFlash && <p role="status" className="mb-3 rounded-lg bg-green-50 px-4 py-2 text-sm font-semibold text-green-800">Хадгалагдлаа</p>}
 
-      <div className="px-4 pt-4">
+      <div className="pt-2">
         {/* Payment settings — bank account + delivery fee.
             Empty values → user-facing order page hides the relevant
             line. Owner can still take orders by chat without these. */}
@@ -427,7 +401,7 @@ export default function MeatAdminPage() {
         )}
       </div>
 
-      <div className="px-4 mt-6">
+      <div className="mt-6">
         {visible.length === 0 ? (
           <p className="text-center text-gray-400 text-sm py-12">
             &ldquo;{filter}&rdquo; ангилалд бараа алга байна

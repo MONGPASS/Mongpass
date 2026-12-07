@@ -9,6 +9,10 @@ export interface Report {
   targetType: ReportTargetType;
   targetId: string;
   targetPreview: string;
+  targetExists: boolean;
+  postId: string | null;
+  shopId: string | null;
+  category: string | null;
   reason: string;
   status: "open" | "resolved";
   createdAt: string;
@@ -37,16 +41,10 @@ export async function submitReport(input: {
 export async function loadReports(
   status: "open" | "resolved" = "open",
 ): Promise<Report[]> {
-  try {
-    const res = await fetch(`/api/reports?status=${status}`, {
-      credentials: "same-origin",
-    });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { reports: Report[] };
-    return data.reports ?? [];
-  } catch {
-    return [];
-  }
+  const res = await fetch(`/api/reports?status=${status}`, { credentials: "same-origin", cache: "no-store" });
+  if (!res.ok) throw new Error("Reports unavailable");
+  const data = (await res.json()) as { reports: Report[] };
+  return data.reports;
 }
 
 /** Admin: mark a report handled (or reopen it). */

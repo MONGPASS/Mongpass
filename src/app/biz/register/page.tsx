@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeft, Check, Scissors } from "lucide-react";
+import { ArrowLeft, Scissors } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -43,7 +43,10 @@ export default function ShopRegisterPage() {
   const [description, setDescription] = useState("");
   const [contactPhone, setContactPhone] = useState("");
   const [address, setAddress] = useState("");
-  const [submitted, setSubmitted] = useState(false);
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -61,47 +64,47 @@ export default function ShopRegisterPage() {
         router.replace("/biz");
         return;
       }
+      setEmail(user.email);
       setAuthChecked(true);
-    })();
+    })().catch(() => {
+      if (active) setError("Бүртгэлийн мэдээлэл уншиж чадсангүй.");
+    });
     return () => { active = false; };
-  }, [router]);
+  }, [router, attempt]);
 
   async function submit() {
-    if (!category || !name.trim()) return;
-    // Hospital category requires a specialty pick — gates the submit
-    // button so we never POST a hospital row without one.
-    if (category === "hospital" && !specialty) return;
-    // ownerId/status/createdAt are derived from the session by the API
-    const created = await createShop({
-      ownerId: "",
-      category,
-      name: name.trim(),
-      description: description.trim() || undefined,
-      contactPhone: contactPhone.trim() || undefined,
-      address: address.trim() || undefined,
-      specialty: category === "hospital" ? specialty : undefined,
-    });
-    if (!created) return;
-    setSubmitted(true);
-    setTimeout(() => router.push("/biz"), 800);
+    if (!category || !name.trim() || busy || (category === "hospital" && !specialty)) return;
+    setBusy(true);
+    setError("");
+    try {
+      const shop = await createShop({
+        ownerId: "",
+        category,
+        name: name.trim(),
+        description: description.trim() || undefined,
+        contactPhone: contactPhone.trim() || undefined,
+        address: address.trim() || undefined,
+        specialty: category === "hospital" ? specialty : undefined,
+      });
+      if (!shop) throw new Error("Registration failed");
+      router.replace("/biz");
+    } catch {
+      // The first request may already have succeeded, even if its response was lost.
+      const user = await getCurrentUser();
+      if (user && await findShopByOwner(user.id).catch(() => null)) {
+        router.replace("/biz");
+        return;
+      }
+      setError("Хүсэлт илгээгдсэнгүй. Мэдээллээ шалгаад дахин оролдоно уу.");
+      setBusy(false);
+    }
   }
 
   if (!authChecked) {
-    return <main className="w-full min-h-screen bg-gray-50" />;
-  }
-
-  if (submitted) {
-    return (
-      <main className="w-full min-h-screen bg-gray-50 flex items-center justify-center px-6">
-        <div className="bg-white rounded-3xl shadow-sm p-8 text-center max-w-md w-full">
-          <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4 text-green-600">
-            <Check className="w-7 h-7" />
-          </div>
-          <h2 className="text-xl font-bold text-gray-900 mb-2">Дэлгүүр үүслээ!</h2>
-          <p className="text-sm text-gray-500">Удирдлагын самбар руу шилжиж байна...</p>
-        </div>
-      </main>
-    );
+    return <main className="p-6 text-sm text-gray-600">
+      {error ? <p role="alert">{error} <button className="underline" onClick={() => { setError(""); setAttempt(n => n + 1); }}>Дахин оролдох</button></p>
+        : <p role="status">Бүртгэл шалгаж байна…</p>}
+    </main>;
   }
 
   const needsSpecialty = category === "hospital";
@@ -123,6 +126,10 @@ export default function ShopRegisterPage() {
       </header>
 
       <div className="px-4 pt-4 space-y-4">
+        <div className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm">
+          <p className="break-all font-semibold">{email}</p>
+          <p className="mt-1 leading-5 text-slate-600">Дараа нь энэ Google бүртгэлээрээ бизнес төвд нэвтэрнэ.</p>
+        </div>
         <section className="bg-white rounded-2xl shadow-sm p-4">
           <h2 className="font-bold text-sm text-gray-900 mb-3">1. Дэлгүүрийн төрөл</h2>
           <div className="grid grid-cols-2 gap-2">
@@ -186,9 +193,10 @@ export default function ShopRegisterPage() {
               </div>
             )}
             <div>
-              <label className="text-[11px] font-bold text-gray-500 mb-1.5 block">Дэлгүүрийн нэр</label>
+              <label htmlFor="shop-name" className="text-[11px] font-bold text-gray-500 mb-1.5 block">Дэлгүүрийн нэр *</label>
               <input
                 type="text"
+                id="shop-name" required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={categoryInfo ? `${categoryInfo.label}ын нэр` : "Манай дэлгүүр"}
@@ -237,12 +245,13 @@ export default function ShopRegisterPage() {
 
       <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 px-4 py-3 z-40">
         <div className="max-w-[480px] mx-auto">
+          {error && <p role="alert" className="mb-2 text-sm text-red-700">{error}</p>}
           <button
             onClick={submit}
-            disabled={!canSubmit}
+            disabled={!canSubmit || busy}
             className="w-full bg-gray-900 text-white font-bold py-3.5 rounded-xl text-sm disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            Дэлгүүр үүсгэх
+            {busy ? "Илгээж байна…" : "Бүртгүүлэх хүсэлт илгээх"}
           </button>
         </div>
       </div>

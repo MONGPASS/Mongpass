@@ -15,6 +15,22 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+// Only handle document navigations. Orders, messages and account data
+// continue to use the network and are never written to an offline cache.
+self.addEventListener('fetch', (event) => {
+  const request = event.request;
+  if (request.mode !== 'navigate' || request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+
+  event.respondWith(fetch(request).catch(() => new Response(
+    '<!doctype html><html lang="mn"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<title>MongPass</title><main style="max-width:28rem;margin:16vh auto;padding:1.5rem;font:1rem/1.6 system-ui">' +
+    '<h1>MongPass</h1><p>Интернэтэд холбогдоод дахин оролдоно уу.</p><a href="">Дахин ачаалах</a></main></html>',
+    { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
+  )));
+});
+
 self.addEventListener('push', (event) => {
   event.waitUntil((async () => {
     let title = 'MongPass';
@@ -27,7 +43,7 @@ self.addEventListener('push', (event) => {
         if (b.bizPendingOrders > 0) {
           title = 'Шинэ захиалга';
           body = 'Хүлээгдэж буй ' + b.bizPendingOrders + ' захиалга байна';
-          url = '/biz';
+          url = '/biz?tab=orders&status=pending';
         } else if (b.chatUnread > 0) {
           title = 'Шинэ мессеж';
           body = 'Уншаагүй ' + b.chatUnread + ' чат байна';

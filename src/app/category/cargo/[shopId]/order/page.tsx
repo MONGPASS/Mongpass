@@ -32,7 +32,8 @@ const TYPE_ICON: Record<CargoType, typeof Plane> = {
 export default function CargoOrderPage({ params }: { params: { shopId: string } }) {
   const searchParams = useSearchParams();
   const initialRouteId = searchParams.get("routeId");
-  const { checking } = useRequireUser(`/category/cargo/${params.shopId}/order`);
+  const query = searchParams.toString();
+  const { checking } = useRequireUser(`/category/cargo/${params.shopId}/order${query ? `?${query}` : ""}`);
 
   const [routes, setRoutes] = useState<CargoRoute[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(initialRouteId);

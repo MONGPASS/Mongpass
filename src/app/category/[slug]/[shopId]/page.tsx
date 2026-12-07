@@ -33,7 +33,7 @@ function shopToShopData(shop: Shop): ShopData {
     instagram: shop.instagram,
     description: shop.description,
     notices: (shop.notices ?? []).map((n) => ({
-      id: parseInt(n.id.replace(/[^0-9]/g, "").slice(-9), 10) || 0,
+      id: n.id,
       title: n.title,
       content: n.content,
       date: parseTimestamp(n.createdAt).toLocaleDateString("mn-MN"),

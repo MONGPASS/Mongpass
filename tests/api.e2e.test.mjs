@@ -20,13 +20,14 @@
  */
 
 import assert from "node:assert/strict";
-import { spawn, execFileSync, execSync } from "node:child_process";
+import { spawn, execFile, execSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync, existsSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, before, after } from "node:test";
+import { promisify } from "node:util";
 
 const PORT = 4611 + Math.floor(Math.random() * 500);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -53,13 +54,15 @@ let server = null;
 let tmp = null;
 
 /** Run a wrangler subcommand, surfacing its stderr on failure — the
- *  default execFileSync error hides the actual wrangler message. */
-function wranglerCli(args) {
+ *  child runs asynchronously so pooled HTTP connections can close during seeding. */
+const runFile = promisify(execFile);
+
+async function wranglerCli(args) {
   try {
-    execFileSync(
+    await runFile(
       process.platform === "win32" ? "npx.cmd" : "npx",
       ["wrangler", ...args],
-      { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], shell: process.platform === "win32" },
+      { cwd: ROOT, shell: process.platform === "win32" },
     );
   } catch (err) {
     const detail = [err.stdout, err.stderr]
@@ -69,10 +72,10 @@ function wranglerCli(args) {
   }
 }
 
-function d1(sql) {
+async function d1(sql) {
   const file = join(tmp, `q-${Date.now()}-${Math.random().toString(36).slice(2)}.sql`);
   writeFileSync(file, sql);
-  wranglerCli(["d1", "execute", "mongpass", "--local", "--file", file]);
+  await wranglerCli(["d1", "execute", "mongpass", "--local", "--file", file]);
 }
 
 async function waitForServer(timeoutMs = 120_000) {
@@ -118,9 +121,9 @@ before(async () => {
   }
 
   // Schema up to date, then seed the two accounts + sessions.
-  wranglerCli(["d1", "migrations", "apply", "mongpass", "--local"]);
+  await wranglerCli(["d1", "migrations", "apply", "mongpass", "--local"]);
   const far = Date.now() + 24 * 3600 * 1000;
-  d1(
+  await d1(
     [
       `INSERT OR REPLACE INTO users (id, email, name, role) VALUES ('${ADMIN.id}', '${ADMIN.email}', 'E2E Admin', 'admin');`,
       `INSERT OR REPLACE INTO users (id, email, name, role) VALUES ('${MEMBER.id}', '${MEMBER.email}', 'E2E Member', 'user');`,
@@ -141,9 +144,9 @@ before(async () => {
   await waitForServer();
 });
 
-after(() => {
+after(async () => {
   try {
-    d1(
+    await d1(
       [
         `DELETE FROM shops WHERE owner_id IN ('${ADMIN.id}', '${MEMBER.id}');`,
         `DELETE FROM reports WHERE reporter_id IN ('${ADMIN.id}', '${MEMBER.id}');`,
@@ -257,6 +260,83 @@ test("orders: keyset pagination returns disjoint pages", async () => {
   }
 });
 
+test("orders: a pending customer cancellation reaches the merchant, but a confirmed order stays confirmed", async () => {
+  const shopId = `cancel-${RUN}`;
+  await d1(`INSERT INTO shops(id, owner_id, category, name, status)
+    VALUES ('${shopId}', '${ADMIN.id}', 'restaurant', 'E2E restaurant', 'approved');`);
+  const checkout = () => api("/api/orders", {
+    method: "POST", token: MEMBER.token, body: {
+      shopId, shopCategory: "restaurant", items: [{itemId: "menu", category: "food", name: "Lunch", qty: 2, price: "1000"}],
+      subtotalAmount: 2000, customer: {name: "Customer", phone: "010", address: "Test address"},
+    },
+  });
+  const change = (id, status, token) => api(`/api/orders/${id}/status`, {method: "POST", token, body: {status}});
+  const first = await checkout();
+  assert.equal(first.status, 201);
+  assert.equal((await change(first.json.order.id, "cancelled", MEMBER.token)).status, 200);
+  const received = await api(`/api/orders?shopId=${shopId}&status=cancelled`, {token: ADMIN.token});
+  assert.deepEqual(received.json.orders.map(o => o.id), [first.json.order.id]);
+  const second = await checkout();
+  assert.equal((await change(second.json.order.id, "received", ADMIN.token)).status, 200);
+  assert.equal((await change(second.json.order.id, "cancelled", MEMBER.token)).status, 403);
+  assert.equal((await api(`/api/orders/${second.json.order.id}`, {token: MEMBER.token})).json.order.status, "received");
+});
+
+test("orders: a sold-out package or incompatible category cannot create an order", async () => {
+  const shopId = `tour-${RUN}`, packageId = `package-${RUN}`;
+  await d1(`INSERT INTO shops(id,owner_id,category,name,status) VALUES ('${shopId}','${ADMIN.id}','travel','Test tour','approved');
+    INSERT INTO travel_packages(id,shop_id,title,status) VALUES ('${packageId}','${shopId}','Sold out','sold_out');`);
+  const book = (shopCategory) => api("/api/orders", {method: "POST", token: MEMBER.token, body: {shopId, shopCategory, packageId}});
+  assert.equal((await book("travel")).json.code, "package_unavailable");
+  assert.equal((await book("meat")).json.code, "invalid");
+  assert.equal((await api(`/api/orders?shopId=${shopId}`, {token: ADMIN.token})).json.orders.length, 0);
+});
+
+test("chat: concurrent opens, both inboxes, unread counts, replies and incremental history", async () => {
+  const shopId = `chat-${RUN}`;
+  await d1(`INSERT INTO shops(id,owner_id,category,name,status) VALUES ('${shopId}','${ADMIN.id}','car','E2E dealer','approved');`);
+  const open = () => api("/api/chat/threads", {method: "POST", token: MEMBER.token, body: {shopId}});
+  const [a, b] = await Promise.all([open(), open()]);
+  assert.equal(a.status, 201);
+  assert.equal(b.status, 201);
+  const threadId = a.json.thread.id;
+  assert.equal(b.json.thread.id, threadId);
+  const path = `/api/chat/threads/${encodeURIComponent(threadId)}/messages`;
+  const send = (text, token) => api(path, {method: "POST", token, body: {text}});
+  const read = (token, suffix = "") => api(path + suffix, {token});
+  const inbox = (token, role = "inbox") => api("/api/chat/threads?role=" + role, {token});
+  const unread = async token => (await api("/api/me/badges", {token})).json.chatUnread;
+  assert.equal(await unread(ADMIN.token), 0);
+  const first = await send("Customer question", MEMBER.token);
+  assert.equal(first.json.message.from, "user");
+  assert.equal(await unread(ADMIN.token), 1);
+  assert.ok((await inbox(ADMIN.token)).json.threads.some(t => t.id === threadId && t.unread));
+  assert.ok(!(await inbox(ADMIN.token, "shop&shopId=another")).json.threads.some(t => t.id === threadId));
+  assert.equal((await read(ADMIN.token)).json.messages[0].text, "Customer question");
+  assert.equal(await unread(ADMIN.token), 0);
+  assert.equal((await send("Shop reply", ADMIN.token)).json.message.from, "shop");
+  assert.equal(await unread(MEMBER.token), 1);
+  assert.ok((await inbox(MEMBER.token)).json.threads.some(t => t.id === threadId && t.lastMessagePreview === "Shop reply"));
+  assert.equal((await read(MEMBER.token, "?after=" + first.json.message.id)).json.messages.length, 1);
+  assert.equal(await unread(MEMBER.token), 0);
+  await d1(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
+    INSERT INTO chat_messages(id, thread_id, sender, text)
+    SELECT 'history-${RUN}-' || i, '${threadId}', 'shop', 'History ' || i FROM n;`);
+  const page = (await read(MEMBER.token)).json;
+  assert.equal(page.messages.length, 1000);
+  assert.equal(page.hasMore, true);
+  const tail = (await read(MEMBER.token, "?after=" + page.messages.at(-1).id)).json;
+  assert.deepEqual(tail.messages.map(m => m.text), ["History 999", "History 1000"]);
+  assert.equal(tail.hasMore, false);
+  const self = await api("/api/chat/threads", {method: "POST", token: ADMIN.token, body: {shopId}});
+  const sent = await api(`/api/chat/threads/${encodeURIComponent(self.json.thread.id)}/messages`, {
+    method: "POST", token: ADMIN.token, body: {text: "Self note"},
+  });
+  assert.equal(sent.status, 201);
+  assert.equal(await unread(ADMIN.token), 0);
+  assert.equal((await api("/api/chat/unread", {token: ADMIN.token})).json.count, 0);
+});
+
 // ===================== Shops =====================
 
 test("shops: category allowlist rejects junk", async () => {
@@ -266,6 +346,31 @@ test("shops: category allowlist rejects junk", async () => {
     body: { category: "not-a-category", name: "Bad" },
   });
   assert.equal(r.status, 400);
+});
+
+test("admin overview counts shop status transitions and restricts access", async () => {
+  const path = "/api/admin/overview";
+  assert.equal((await api(path)).status, 401);
+  assert.equal((await api(path, { token: MEMBER.token })).status, 403);
+  const overview = () => api(path, { token: ADMIN.token }).then(res => res.json);
+  const before = await overview();
+  const shop = await api("/api/shops", {
+    method: "POST", token: MEMBER.token, body: { name: `Overview ${RUN}`, category: "other" },
+  });
+  assert.equal(shop.status, 201);
+  const id = shop.json.shop.id;
+  try {
+    assert.equal((await overview()).pending, before.pending + 1);
+    await api(`/api/shops/${id}/approve`, { method: "POST", token: ADMIN.token });
+    await api(`/api/shops/${id}/toggle-featured`, { method: "POST", token: ADMIN.token });
+    const after = await overview();
+    assert.equal(after.approved, before.approved + 1);
+    assert.equal(after.featured, before.featured + 1);
+    assert.equal(after.pending, before.pending);
+    assert.ok(after.recent.some(shop => shop.id === id));
+  } finally {
+    await api(`/api/shops/${id}`, { method: "DELETE", token: ADMIN.token });
+  }
 });
 
 // ===================== Reviews =====================
@@ -316,6 +421,27 @@ test("reports: member can file, cannot read the queue; dedupe is silent", async 
   assert.equal(mine[0].targetPreview, `e2e ${RUN}`); // enrichment works
 });
 
+test("reported comments retain their parent until removed, then can still be resolved", async () => {
+  const post = await api("/api/community/posts", {
+    method: "POST", token: MEMBER.token, body: { category: "Бусад", title: `comment ${RUN}`, content: "Post" },
+  });
+  const postId = post.json.post.id;
+  const comment = await api(`/api/community/posts/${postId}/comments`, {
+    method: "POST", token: MEMBER.token, body: { content: "Reported comment" },
+  });
+  const id = comment.json.comment.id;
+  await api("/api/reports", {
+    method: "POST", token: MEMBER.token, body: { targetType: "comment", targetId: id, reason: "spam" },
+  });
+  const findReport = async () => (await api("/api/reports", { token: ADMIN.token })).json.reports.find(row => row.targetId === id);
+  const report = await findReport();
+  assert.equal(report.postId, postId);
+  assert.equal(report.targetExists, true);
+  await api(`/api/community/posts/${postId}/comments/${id}`, { method: "DELETE", token: ADMIN.token });
+  assert.equal((await findReport()).targetExists, false);
+  assert.equal((await api(`/api/reports/${report.id}`, { method: "PATCH", token: ADMIN.token, body: { status: "resolved" } })).status, 200);
+});
+
 // ===================== Uploads =====================
 
 test("uploads: per-user rate limit kicks in at the hourly cap", async () => {
@@ -324,7 +450,7 @@ test("uploads: per-user rate limit kicks in at the hourly cap", async () => {
   const rows = Array.from({ length: 30 }, (_, i) =>
     `INSERT INTO upload_log (id, user_id) VALUES ('upl-e2e-${RUN}-${i}', '${MEMBER.id}');`,
   ).join("\n");
-  d1(rows);
+  await d1(rows);
 
   const form = new FormData();
   form.append("file", new File([new Uint8Array(64)], "t.png", { type: "image/png" }));

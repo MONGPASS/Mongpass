@@ -1,16 +1,11 @@
 'use client';
 
-import { ArrowLeft, Edit2, Megaphone, Plus, Save, Trash2, X } from "lucide-react";
+import { Edit2, Megaphone, Plus, Save, Trash2, X } from "lucide-react";
 import { parseTimestamp } from "@/lib/datetime";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import {
-  Shop,
-  ShopNotice,
-  findShopByOwner,
-} from "@/lib/shopStore";
-import { getCurrentUser } from "@/lib/userStore";
+import { useBizWorkspace } from "@/components/biz/BizWorkspace";
+import { useState } from "react";
+import type { ShopNotice } from "@/lib/shopStore";
 
 const empty = { title: "", content: "" };
 
@@ -20,9 +15,7 @@ function fmtDate(iso: string): string {
 }
 
 export default function ShopNoticesPage() {
-  const router = useRouter();
-  const [shop, setShop] = useState<Shop | null>(null);
-  const [authChecked, setAuthChecked] = useState(false);
+  const { shop, setShop } = useBizWorkspace();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [form, setForm] = useState(empty);
@@ -35,35 +28,10 @@ export default function ShopNoticesPage() {
       `/api/shops/${encodeURIComponent(shopId)}/notices`,
       { credentials: "same-origin" },
     );
-    if (!res.ok) return;
+    if (!res.ok) throw new Error("Notices unavailable");
     const data = (await res.json()) as { notices: ShopNotice[] };
-    setShop((prev) => (prev ? { ...prev, notices: data.notices } : prev));
+    setShop({ ...shop, notices: data.notices });
   }
-
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      const user = await getCurrentUser();
-      if (!active) return;
-      if (!user) {
-        router.replace("/login?redirect=/biz/notices");
-        return;
-      }
-      const s = await findShopByOwner(user.id);
-      if (!active) return;
-      if (!s) {
-        router.replace("/biz/register");
-        return;
-      }
-      setShop(s);
-      // Pull the latest notices from the API in case the shop record's
-      // cached list is stale (the shops API returns them, but this
-      // ensures we get fresh data right after a write).
-      await refreshNotices(s.id);
-      if (active) setAuthChecked(true);
-    })();
-    return () => { active = false; };
-  }, [router]);
 
   function flash() {
     setSavedFlash(true);
@@ -133,6 +101,8 @@ export default function ShopNoticesPage() {
       setIsAdding(false);
       setEditingId(null);
       flash();
+    } catch {
+      alert("Мэдээг шинэчилж чадсангүй. Дахин ачаална уу.");
     } finally {
       setBusy(false);
     }
@@ -151,26 +121,14 @@ export default function ShopNoticesPage() {
     }
   }
 
-  if (!authChecked || !shop) {
-    return <main className="w-full min-h-screen bg-gray-50" />;
-  }
-
   const showForm = isAdding || editingId !== null;
   const notices = shop.notices ?? [];
 
   return (
-    <main className="w-full min-h-screen bg-gray-50 pb-24">
-      <header className="sticky top-0 z-30 bg-white border-b border-gray-200">
-        <div className="flex items-center h-14 px-4 gap-3">
-          <Link href="/biz" className="p-2 -ml-2 hover:bg-gray-100 rounded-full">
-            <ArrowLeft className="w-5 h-5" />
-          </Link>
-          <h1 className="font-bold text-base flex-1">Мэдээ удирдах</h1>
-          {savedFlash && <span className="text-xs text-green-600 font-semibold">Хадгалагдлаа</span>}
-        </div>
-      </header>
+    <main className="mx-auto w-full max-w-4xl pb-12">
+      {savedFlash && <p role="status" className="mb-3 rounded-lg bg-green-50 px-4 py-2 text-sm font-semibold text-green-800">Хадгалагдлаа</p>}
 
-      <div className="px-4 pt-4">
+      <div className="pt-2">
         <div className="bg-white rounded-2xl p-4 mb-4 shadow-sm">
           <p className="text-xs text-gray-500 leading-relaxed">
             Энд бичсэн мэдээ нь сүүлд хэрэглэгчийн талд &ldquo;Мэдээлэл&rdquo; таб дээр
@@ -233,7 +191,7 @@ export default function ShopNoticesPage() {
         )}
       </div>
 
-      <div className="px-4 mt-6">
+      <div className="mt-6">
         {notices.length === 0 ? (
           <div className="bg-white rounded-2xl p-8 text-center shadow-sm">
             <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-3 text-gray-400">
@@ -249,7 +207,7 @@ export default function ShopNoticesPage() {
                   <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1">
                     {fmtDate(n.createdAt)}
                   </p>
-                  <h3 className="font-bold text-sm text-gray-900 mb-1.5">{n.title}</h3>
+                  <h3 className="font-bold text-sm text-gray-900 mb-1.5"><Link className="hover:underline" href={`/category/${shop.category}/${encodeURIComponent(shop.id)}/notice/${encodeURIComponent(n.id)}`}>{n.title} ↗</Link></h3>
                   <p className="text-[12px] text-gray-600 line-clamp-3 leading-relaxed">
                     {n.content}
                   </p>

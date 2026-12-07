@@ -14,7 +14,7 @@ export interface ShopData {
   isLiked?: boolean;
   facebook?: string;
   instagram?: string;
-  notices?: { id: number; title: string; date: string; content: string }[];
+  notices?: { id: string; title: string; date: string; content: string }[];
   /** Owner-controlled. False means currently closed; undefined or true means open. */
   isOpen?: boolean;
   /**

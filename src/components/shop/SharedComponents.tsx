@@ -6,8 +6,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { isFavorite, toggleFavorite } from "@/lib/favoriteStore";
 import { getCurrentUser } from "@/lib/userStore";
-import { ensureThread, threadIdFor } from "@/lib/chatStore";
-import { r2Url } from "@/lib/images/upload";
+import { loadCart } from "@/lib/cartStore";
+import { useShopChat } from "@/lib/useShopChat";
 import { shareUrl } from "@/lib/share";
 import { ReportButton } from "@/components/ui/ReportButton";
 
@@ -126,48 +126,6 @@ export function ShopHeader({ shop }: { shop: ShopData }) {
   );
 }
 
-function looksLikeUrl(s: string): boolean {
-  return s.startsWith("http://") || s.startsWith("https://") || s.startsWith("data:") || s.startsWith("/");
-}
-
-export function ImageGallery({ images }: { images: string[] }) {
-  // No photos yet → don't take up vertical space at the top of the page.
-  if (images.length === 0) return null;
-
-  return (
-    <div className="bg-white pb-5">
-      <div className="flex overflow-x-auto hide-scroll px-5 gap-3 snap-x snap-mandatory">
-        {images.map((src, i) => {
-          // Items in the array can be either an R2 key (Phase 5+
-          // standard) or an old base64 / external URL kept for
-          // backward compat. r2Url() returns a same-origin proxy
-          // path; if the input already looks like a URL, use it as-is.
-          const url = looksLikeUrl(src) ? src : r2Url(src);
-          return (
-            <div
-              key={i}
-              className="snap-start shrink-0 w-[160px] h-[220px] md:w-[240px] md:h-[320px] bg-gray-100 rounded-xl overflow-hidden relative border border-gray-100/50"
-            >
-              {url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={url}
-                  alt={`Дэлгүүрийн зураг ${i + 1}`}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="absolute inset-0 flex items-center justify-center text-gray-400 text-sm font-bold bg-gray-50">
-                  IMAGE {i + 1}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 export function TabMenu({ 
   activeTab, 
   setActiveTab, 
@@ -233,9 +191,11 @@ export function BottomCTA({
   shop,
   category,
   onCtaClick,
+  chatOnly,
 }: {
   text: string;
-  shop?: ShopData;
+  shop?: Pick<ShopData, "id" | "name" | "isOpen">;
+  chatOnly?: boolean;
   category?: ShopCategory;
   /** Optional override; if omitted, BottomCTA routes by category. */
   onCtaClick?: () => void;
@@ -244,30 +204,9 @@ export function BottomCTA({
   const shopId = shop ? String(shop.id) : "";
   const orderRoute = orderRouteFor(category, shopId);
   const closed = shop?.isOpen === false;
-  const showOrderButton = Boolean(orderRoute || onCtaClick);
+  const showOrderButton = !chatOnly && Boolean(orderRoute || onCtaClick);
 
-  async function handleChat() {
-    if (!shop) return;
-    const user = await getCurrentUser();
-    if (!user) {
-      // Include the category slug — without it the post-login redirect
-      // lands on /category/<shopId>, which resolves to an empty list.
-      const back = category
-        ? `/category/${encodeURIComponent(category)}/${encodeURIComponent(shopId)}`
-        : "/";
-      router.push(`/login?redirect=${encodeURIComponent(back)}`);
-      return;
-    }
-    // Ensure a thread exists, then jump to it. If the user is also the
-    // shop owner we still allow it (they'd see their own thread shell).
-    await ensureThread({
-      userId: user.id,
-      userName: user.name,
-      shopId,
-      shopName: shop.name,
-    });
-    router.push(`/chat/${encodeURIComponent(threadIdFor(user.id, shopId))}`);
-  }
+  const { openChat, busy, error } = useShopChat(shopId);
 
   async function handleOrder() {
     if (closed) return;
@@ -276,6 +215,10 @@ export function BottomCTA({
       return;
     }
     if (!orderRoute) return;
+    if ((category === "food" || category === "restaurant") && !loadCart(shopId).length) {
+      router.push(`/category/${category}/${encodeURIComponent(shopId)}?tab=service`);
+      return;
+    }
     const user = await getCurrentUser();
     if (!user) {
       router.push(`/login?redirect=${encodeURIComponent(orderRoute)}`);
@@ -286,12 +229,14 @@ export function BottomCTA({
 
   return (
     <div className="fixed bottom-0 w-full max-w-[480px] bg-white border-t border-gray-100 p-4 pb-safe z-50">
+      {error && <p role="alert" className="pb-2 text-sm text-red-700">{error}</p>}
       <div className="flex gap-2">
         {showOrderButton ? (
           <>
             {/* Чатлах — secondary, icon-only square */}
             <button
-              onClick={handleChat}
+              disabled={busy}
+              onClick={openChat}
               aria-label="Чатлах"
               className="shrink-0 w-14 h-14 bg-gray-100 text-gray-900 rounded-xl flex items-center justify-center active:scale-[0.98] transition-transform"
             >
@@ -313,7 +258,8 @@ export function BottomCTA({
         ) : (
           /* Non-transactional category → Чатлах takes full width */
           <button
-            onClick={handleChat}
+            disabled={busy}
+            onClick={openChat}
             className="flex-1 bg-primary text-white font-bold py-3.5 rounded-xl text-center active:scale-[0.98] transition-transform flex items-center justify-center gap-2"
           >
             <MessageCircle size={20} strokeWidth={2} />

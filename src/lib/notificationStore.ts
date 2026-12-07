@@ -120,7 +120,7 @@ export async function buildNotifications(user: User | null): Promise<Notificatio
         kind: "new-order",
         title: `Шинэ захиалга — ${myShop.name}`,
         body: await orderTitle(order),
-        href: "/biz",
+        href: "/biz?tab=orders&status=pending",
         createdAt: order.createdAt,
       });
     }
@@ -147,7 +147,7 @@ export async function buildNotifications(user: User | null): Promise<Notificatio
         body: myShop.rejectionReason
           ? `Шалтгаан: ${myShop.rejectionReason}`
           : "Мэдээллээ засаад дахин хадгалбал шинэ хүсэлт автоматаар илгээгдэнэ",
-        href: "/biz",
+        href: "/biz?tab=profile",
         createdAt: myShop.reviewedAt,
       });
     }
@@ -162,7 +162,7 @@ export async function buildNotifications(user: User | null): Promise<Notificatio
         kind: "shop-pending",
         title: "Шинэ дэлгүүр баталгаажуулалт хүлээж байна",
         body: shop.name,
-        href: "/admin",
+        href: "/admin/shops?status=pending",
         createdAt: shop.createdAt,
       });
     }
